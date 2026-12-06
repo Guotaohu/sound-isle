@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.backgroundColor = NSColor(red: 0.075, green: 0.07, blue: 0.065, alpha: 1)
         window.contentViewController = hosting
         window.delegate = self
-        window.contentMinSize = NSSize(width: 790, height: 515)
+        window.contentMinSize = NSSize(width: Layout.minWindow.width, height: Layout.minWindow.height)
         window.collectionBehavior = [.fullScreenPrimary]
         window.center()
         window.setFrameAutosaveName("SoundIsleNativeWindow")

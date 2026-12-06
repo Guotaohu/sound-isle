@@ -45,6 +45,9 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// Artist ID → photo file in the artwork folder ("" means none was found).
     @Published private(set) var artistPhotos: [String: String] = [:]
     @Published var problem: AppProblem?
+    /// Short confirmation shown at the top of the window, e.g. "已添加到播放队列".
+    @Published private(set) var notice: String?
+    private var noticeTask: Task<Void, Never>?
     @Published var shelf: Shelf = .home
     @Published var query: String = ""
     @Published var immersive: Bool = false {
@@ -223,6 +226,76 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func favorite(_ id: UUID) { change(id) { $0.favorite.toggle() } }
+
+    // MARK: Play queue
+
+    /// Songs that will play after the current one, in order.
+    var upcoming: [Track] {
+        let start = currentID.flatMap { queue.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        return start < queue.count ? queue[start...].compactMap { byID[$0] } : []
+    }
+
+    private func nextSlot(in list: [UUID]) -> Int {
+        currentID.flatMap { list.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+    }
+
+    /// 插播: the songs play right after the current one.
+    func playNext(_ ids: [UUID]) {
+        let songs = ids.filter { $0 != currentID && byID[$0] != nil }
+        guard !songs.isEmpty else { return }
+        if currentID == nil { play(songs[0], in: songs.compactMap { byID[$0] }); return }
+        queue.removeAll { songs.contains($0) }
+        originalQueue.removeAll { songs.contains($0) }
+        queue.insert(contentsOf: songs, at: nextSlot(in: queue))
+        originalQueue.insert(contentsOf: songs, at: nextSlot(in: originalQueue))
+        notify(songs.count == 1 ? "将在下一首播放" : "\(songs.count) 首歌曲将接着播放")
+    }
+
+    /// The songs go to the end of the queue.
+    func addToQueue(_ ids: [UUID]) {
+        let songs = ids.filter { $0 != currentID && byID[$0] != nil }
+        guard !songs.isEmpty else { return }
+        if currentID == nil { play(songs[0], in: songs.compactMap { byID[$0] }); return }
+        queue.removeAll { songs.contains($0) }
+        originalQueue.removeAll { songs.contains($0) }
+        queue.append(contentsOf: songs)
+        originalQueue.append(contentsOf: songs)
+        notify(songs.count == 1 ? "已添加到播放队列" : "已添加 \(songs.count) 首歌曲到播放队列")
+    }
+
+    func removeFromQueue(_ id: UUID) {
+        guard id != currentID else { return }
+        queue.removeAll { $0 == id }
+        originalQueue.removeAll { $0 == id }
+    }
+
+    func clearUpcoming() {
+        let keep = currentID.map { [$0] } ?? []
+        queue = keep
+        originalQueue = keep
+    }
+
+    /// Drag to reorder the songs after the current one.
+    func moveUpcoming(from offsets: IndexSet, to destination: Int) {
+        let start = nextSlot(in: queue)
+        guard start <= queue.count else { return }
+        let tail = Array(queue[start...])
+        let moving = offsets.filter { tail.indices.contains($0) }.map { tail[$0] }
+        var rest = tail.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
+        let target = destination - offsets.filter { $0 < destination }.count
+        rest.insert(contentsOf: moving, at: max(0, min(target, rest.count)))
+        queue.replaceSubrange(start..., with: rest)
+        if !shuffling { originalQueue = queue }
+    }
+
+    func notify(_ text: String) {
+        notice = text
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            if !Task.isCancelled { self?.notice = nil }
+        }
+    }
 
     // MARK: Cover flow
 

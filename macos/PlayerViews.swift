@@ -207,24 +207,63 @@ struct QueueSheet: View {
     @Environment(\.dismiss) var dismiss
 
     var body: some View {
+        let upcoming = store.upcoming
         VStack(alignment: .leading, spacing: 12) {
-            HStack { Text("播放队列").font(.title2); Spacer(); Button("完成") { dismiss() } }
-            List(store.queue.compactMap(store.track)) { song in
-                Button {
-                    if store.currentID != song.id || !store.playing { store.play(song.id) }
-                } label: {
-                    HStack {
-                        Image(systemName: store.currentID == song.id ? "waveform" : "music.note")
-                        VStack(alignment: .leading) {
-                            Text(song.title)
-                            Text(song.artist).foregroundStyle(.secondary).font(.caption)
-                        }
-                        Spacer()
-                        Text(clock(song.duration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
+            HStack {
+                Text("播放队列").font(.title2.weight(.semibold))
+                Spacer()
+                if !upcoming.isEmpty {
+                    Button("清空接下来") { store.clearUpcoming() }.buttonStyle(PillButtonStyle())
+                }
+                Button("完成") { dismiss() }.buttonStyle(PillButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
             }
-        }.padding(17).frame(width: 490, height: 430)
+            if let song = store.current {
+                Text("正在播放").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                row(song, current: true)
+            }
+            Text(upcoming.isEmpty ? "接下来" : "接下来 · \(upcoming.count) 首")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 6)
+            if upcoming.isEmpty {
+                Text("这首播完就结束了。\n在歌曲上点右键或「…」，选「下一首播放」或「添加到播放队列」。")
+                    .foregroundStyle(.secondary).lineSpacing(5)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                List {
+                    ForEach(upcoming) { song in row(song, current: false) }
+                        .onMove { store.moveUpcoming(from: $0, to: $1) }
+                }
+                .listStyle(.plain)
+                Text("拖动可以调整顺序，双击立即播放。").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(20)
+        .frame(width: 540, height: 540)
+    }
+
+    private func row(_ song: Track, current: Bool) -> some View {
+        HStack(spacing: 11) {
+            Cover(image: store.image(store.artwork(for: song)), radius: 5).frame(width: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.title).fontWeight(current ? .semibold : .regular).lineLimit(1)
+                Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if current && store.playing { Image(systemName: "waveform").foregroundStyle(.secondary) }
+            Text(clock(song.duration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            if !current {
+                Button { store.removeFromQueue(song.id) } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary).help("从队列中移除")
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { if !current { store.play(song.id) } }
+        .contextMenu {
+            if !current {
+                Button("立即播放") { store.play(song.id) }
+                Button("从队列中移除") { store.removeFromQueue(song.id) }
+            }
+        }
     }
 }
 

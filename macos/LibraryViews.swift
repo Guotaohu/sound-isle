@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 enum Layout {
     /// Space kept free at the bottom for the floating control bar.
     static let barClearance: CGFloat = 96
+    /// Smallest window that still shows sidebar, library, lyrics and control bar properly.
+    static let minWindow = CGSize(width: 1000, height: 640)
 }
 
 /// One-pixel separator line.
@@ -35,11 +37,13 @@ struct RootView: View {
                             LibraryBrowser(store: store)
                                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                                 .clipped()
+                                // Floating control bar over the library only, so it never covers the lyrics.
+                                .overlay { AdaptiveTransportBar(store: store) }
                             if store.lyricsPanel {
                                 HStack(spacing: 0) {
                                     Hairline(vertical: true)
                                     LyricsPane(store: store, enlarged: false)
-                                        .frame(minWidth: 240, idealWidth: 320, maxWidth: 360)
+                                        .frame(minWidth: 280, idealWidth: 320, maxWidth: 360)
                                         .clipped()
                                         .background(Color.black.opacity(0.22).ignoresSafeArea())
                                 }
@@ -49,8 +53,6 @@ struct RootView: View {
                         .animation(motionOff ? nil : .easeInOut(duration: 0.28), value: store.lyricsPanel)
                     }
                     .frame(minWidth: 0, maxWidth: .infinity)
-                    // Floating control bar over the music area (never over the sidebar); it shrinks with the window.
-                    .overlay { AdaptiveTransportBar(store: store) }
                 }
                 // Dark colours taken from the cover of the song that is playing.
                 .background(
@@ -81,7 +83,7 @@ struct RootView: View {
         .animation(motionOff ? .easeInOut(duration: 0.18) : .spring(response: 0.58, dampingFraction: 0.9), value: store.flowStage)
         .tint(Theme.accent)
         .accentColor(Theme.accent)
-        .frame(minWidth: 790, minHeight: 515)
+        .frame(minWidth: Layout.minWindow.width, minHeight: Layout.minWindow.height)
         .preferredColorScheme(.dark)
         .onExitCommand {
             if store.immersive { store.immersive = false } else if store.flowStage { store.flowStage = false }
@@ -95,6 +97,20 @@ struct RootView: View {
                     .padding(12).allowsHitTesting(false)
             }
         }
+        .overlay(alignment: .top) {
+            if let notice = store.notice {
+                Label(notice, systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
+                    .shadow(color: .black.opacity(0.3), radius: 12, y: 5)
+                    .padding(.top, 14)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: store.notice)
         .alert(item: $store.problem) { Alert(title: Text("声屿"), message: Text($0.message), dismissButton: .default(Text("好"))) }
         .sheet(isPresented: $store.lyricsDialog) {
             if let track = store.current { LyricsLookup(store: store, track: track) }
@@ -327,7 +343,11 @@ struct LibraryBrowser: View {
                         Text(album.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }.buttonStyle(.plain)
-                    .contextMenu { Button("播放专辑") { playAlbum(album) } }
+                    .contextMenu {
+                        Button("播放专辑") { playAlbum(album) }
+                        Button("下一首播放") { store.playNext(album.tracks.map(\.id)) }
+                        Button("添加到播放队列") { store.addToQueue(album.tracks.map(\.id)) }
+                    }
             }
         }
     }
@@ -539,6 +559,26 @@ private struct ProfileBackdrop: View {
     }
 }
 
+/// Actions for one song, shared by the right-click menu and the "…" button.
+struct SongActions: View {
+    @ObservedObject var store: PlayerStore
+    let song: Track
+    var list: [Track] = []
+
+    var body: some View {
+        Button("播放") { store.play(song.id, in: list.isEmpty ? nil : list) }
+        Button("下一首播放") { store.playNext([song.id]) }
+        Button("添加到播放队列") { store.addToQueue([song.id]) }
+        Divider()
+        Button(song.favorite ? "取消收藏" : "收藏") { store.favorite(song.id) }
+        Button("前往歌手") { store.navigate(.artist(song.artistID)) }
+        Button("前往专辑") { store.navigate(.album(song.albumID)) }
+        Divider()
+        Button("歌曲信息") { store.inspected = song }
+        Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([song.url]) }
+    }
+}
+
 private struct SongRow: View {
     @ObservedObject var store: PlayerStore
     let song: Track
@@ -570,9 +610,16 @@ private struct SongRow: View {
             Text(clock(song.duration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
             Button { store.favorite(song.id) } label: { Image(systemName: song.favorite ? "heart.fill" : "heart") }
                 .buttonStyle(.borderless).help("收藏")
-            Button { store.inspected = song } label: { Image(systemName: "info.circle") }
-                .buttonStyle(.borderless).help("歌曲信息")
+            Menu { SongActions(store: store, song: song, list: list) } label: {
+                Image(systemName: "ellipsis").frame(width: 18, height: 18)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .opacity(hovering || selected ? 1 : 0.45)
+            .help("更多")
         }
+        .contextMenu { SongActions(store: store, song: song, list: list) }
         .padding(.horizontal, 9).frame(height: 48)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .fill(Color.white.opacity(selected ? 0.075 : hovering ? 0.045 : 0)))

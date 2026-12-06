@@ -239,6 +239,7 @@ struct FlowTrackList: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .contextMenu { SongActions(store: store, song: song, list: album.tracks) }
             }
         }
     }
