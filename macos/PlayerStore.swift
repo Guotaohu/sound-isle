@@ -124,6 +124,32 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return image
     }
 
+    /// A square copy of a cover at about the size it is drawn, cached. Moving full-size covers
+    /// (often 3000 px) in 3D every frame is what made the cover flow stutter.
+    func thumbnail(_ name: String?, side: Int) -> NSImage? {
+        guard let name, let full = image(name) else { return nil }
+        let side = max(64, min(side, 1200))
+        let key = "\(name)#\(side)" as NSString
+        if let cached = images.object(forKey: key) { return cached }
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return full }
+        let size = full.size
+        let scale = max(CGFloat(side) / max(size.width, 1), CGFloat(side) / max(size.height, 1))
+        let drawn = NSSize(width: size.width * scale, height: size.height * scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        full.draw(in: NSRect(x: (CGFloat(side) - drawn.width) / 2, y: (CGFloat(side) - drawn.height) / 2,
+                             width: drawn.width, height: drawn.height))
+        NSGraphicsContext.restoreGraphicsState()
+        let small = NSImage(size: NSSize(width: side, height: side))
+        small.addRepresentation(bitmap)
+        images.setObject(small, forKey: key)
+        return small
+    }
+
     func navigate(_ destination: Shelf) {
         immersive = false
         flowStage = false

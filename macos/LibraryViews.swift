@@ -7,6 +7,7 @@ enum Layout {
     static let barClearance: CGFloat = 96
     /// Smallest window that still shows sidebar, library, lyrics and control bar properly.
     static let minWindow = CGSize(width: 1000, height: 640)
+    static let lyricsWidth: CGFloat = 320
 }
 
 /// One-pixel separator line.
@@ -24,6 +25,8 @@ struct RootView: View {
     @Environment(\.colorScheme) var colors
     @Environment(\.accessibilityReduceMotion) var motionOff
     @State private var dropping = false
+    /// Room kept for the lyrics panel. Changed in one step, never animated, so the library doesn't jitter.
+    @State private var libraryInset: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -33,24 +36,38 @@ struct RootView: View {
                     Hairline(vertical: true)
                     VStack(spacing: 0) {
                         toolbar.frame(minWidth: 0)
-                        HStack(spacing: 0) {
+                        ZStack(alignment: .trailing) {
                             LibraryBrowser(store: store)
                                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                                 .clipped()
                                 // Floating control bar over the library only, so it never covers the lyrics.
                                 .overlay { AdaptiveTransportBar(store: store) }
+                                .padding(.trailing, libraryInset)
                             if store.lyricsPanel {
                                 HStack(spacing: 0) {
                                     Hairline(vertical: true)
                                     LyricsPane(store: store, enlarged: false)
-                                        .frame(minWidth: 280, idealWidth: 320, maxWidth: 360)
+                                        .frame(width: Layout.lyricsWidth)
                                         .clipped()
-                                        .background(Color.black.opacity(0.22).ignoresSafeArea())
                                 }
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                                .background(ZStack { VisualGlass(material: .sidebar); Color.black.opacity(0.5) }.ignoresSafeArea())
+                                .transition(.move(edge: .trailing))
                             }
                         }
-                        .animation(motionOff ? nil : .easeInOut(duration: 0.28), value: store.lyricsPanel)
+                        .animation(motionOff ? nil : .easeInOut(duration: 0.3), value: store.lyricsPanel)
+                        .onAppear { libraryInset = store.lyricsPanel ? Layout.lyricsWidth + 1 : 0 }
+                        .onChange(of: store.lyricsPanel) { open in
+                            var instant = Transaction()
+                            instant.disablesAnimations = true
+                            if open {
+                                // Slide the panel in over the library first, then give the library its new width once.
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
+                                    if store.lyricsPanel { withTransaction(instant) { libraryInset = Layout.lyricsWidth + 1 } }
+                                }
+                            } else {
+                                withTransaction(instant) { libraryInset = 0 }
+                            }
+                        }
                     }
                     .frame(minWidth: 0, maxWidth: .infinity)
                 }
@@ -231,6 +248,7 @@ struct LibraryBrowser: View {
     @ObservedObject var store: PlayerStore
     @State private var wiki: WikiSelection?
     @State private var contentWidth: CGFloat = 900
+    @State private var openProfiles: Set<String> = []
     private let columns = [GridItem(.adaptive(minimum: 113, maximum: 220), spacing: 16)]
 
     var body: some View {
@@ -401,7 +419,6 @@ struct LibraryBrowser: View {
                 }
                 Spacer()
             }
-            Text("专辑资料").font(.headline)
             profileCard(key: "album:" + album.id, query: album.name + " " + album.artist, title: album.name,
                         subtitle: album.artist, kind: "专辑", picture: album.artwork, info: [
                 ("收录曲目", "\(album.tracks.count) 首"), ("总时长", clock(album.seconds)),
@@ -427,7 +444,6 @@ struct LibraryBrowser: View {
                 }
                 Spacer()
             }
-            Text("歌手资料").font(.headline)
             profileCard(key: "artist:" + artist.id, query: artist.name, title: artist.name, subtitle: nil, kind: "歌手",
                         picture: store.artistImage(artist), info: [
                 ("收录专辑", "\(albums.count) 张"), ("收录歌曲", "\(artist.tracks.count) 首"),
@@ -440,9 +456,43 @@ struct LibraryBrowser: View {
         }
     }
 
-    /// Two-column profile: the encyclopedia text on the left, picture and facts on the right.
+    /// Album or singer details: one quiet row that opens into the full card when wanted.
     private func profileCard(key: String, query: String, title: String, subtitle: String?, kind: String,
                              picture: String?, info: [(String, String)]) -> some View {
+        let open = openProfiles.contains(key)
+        let intro = store.profiles[key]?.extract.replacingOccurrences(of: "\n", with: " ")
+        let summary = intro ?? info.filter { !$0.1.isEmpty }.map(\.1).joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) {
+                    if open { openProfiles.remove(key) } else { openProfiles.insert(key) }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Text(kind + "资料").font(.system(size: 14, weight: .semibold))
+                    Text(summary).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(open ? "收起" : "展开").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 46)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.045)))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                profileCardBody(key: key, query: query, title: title, subtitle: subtitle, kind: kind, picture: picture, info: info)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    /// Two-column profile: the encyclopedia text on the left, picture and facts on the right.
+    private func profileCardBody(key: String, query: String, title: String, subtitle: String?, kind: String,
+                                 picture: String?, info: [(String, String)]) -> some View {
         let fields = info.filter { !$0.1.isEmpty }.map(ProfileField.init)
         let profile = store.profiles[key]
         let wide = contentWidth > 760

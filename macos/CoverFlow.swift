@@ -14,26 +14,6 @@ import SwiftUI
     }
 }
 
-/// Very dark ground tinted by the selected album.
-struct FlowBackdrop: View {
-    let image: NSImage?
-
-    var body: some View {
-        ZStack {
-            Color(red: 0.06, green: 0.055, blue: 0.05)
-            if let wash = CoverWash.make(image) {
-                Image(nsImage: wash).resizable().interpolation(.high)
-                    .saturation(1.3).blur(radius: 70).opacity(0.55)
-            }
-            LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-            RadialGradient(colors: [.clear, .black.opacity(0.5)], center: .center, startRadius: 120, endRadius: 950)
-            Image(nsImage: Grain.image).resizable(resizingMode: .tile).blendMode(.overlay).opacity(0.06)
-        }
-        .clipped()
-        .allowsHitTesting(false)
-    }
-}
-
 /// A printed compact disc: cover art on the face, clear plastic hub, centre hole and a rainbow sheen.
 struct CompactDisc: View {
     let image: NSImage?
@@ -102,18 +82,38 @@ struct FlowArt: View {
     }
 }
 
-/// The row of covers with mirror reflections.
-struct CoverFlowStrip: View {
+/// The disc behind the centre cover. It is the only part that redraws while the music plays,
+/// so the covers around it stay still and cheap.
+struct SpinningDisc: View {
     @ObservedObject var store: PlayerStore
-    let albums: [Album]
-    let coverWidth: CGFloat
+    let image: NSImage?
 
     var body: some View {
-        let index = min(max(store.flowIndex, 0), albums.count - 1)
-        let centreIsPlaying = store.currentAlbum?.id == albums[index].id
+        CompactDisc(image: image, angle: store.position * 40)
+            .animation(.linear(duration: 0.16), value: store.position)
+    }
+}
+
+/// The row of covers with mirror reflections. Equatable: it redraws only when the selection,
+/// the album playing or the size changes — not on every tick of the playback clock.
+struct CoverFlowStrip: View, Equatable {
+    let store: PlayerStore
+    let albums: [Album]
+    let index: Int
+    let playingAlbum: String?
+    let coverWidth: CGFloat
+
+    static func == (a: CoverFlowStrip, b: CoverFlowStrip) -> Bool {
+        a.index == b.index && a.playingAlbum == b.playingAlbum && a.coverWidth == b.coverWidth
+            && a.albums.map(\.id) == b.albums.map(\.id)
+    }
+
+    var body: some View {
+        let index = min(max(self.index, 0), albums.count - 1)
+        let centreIsPlaying = playingAlbum == albums[index].id
         let discShift: CGFloat = centreIsPlaying ? coverWidth * 0.24 : 0
         ZStack {
-            ForEach(albums.indices.filter { abs($0 - index) <= 4 }, id: \.self) { position in
+            ForEach(albums.indices.filter { abs($0 - index) <= 3 }, id: \.self) { position in
                 let offset = position - index
                 let album = albums[position]
                 let side = CGFloat(offset.signum())
@@ -123,7 +123,7 @@ struct CoverFlowStrip: View {
                     .rotation3DEffect(.degrees(Double(side) * -55), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.7)
                     .scaleEffect(offset == 0 ? 1 : 0.84)
                     .offset(x: x)
-                    .opacity(offset == 0 ? 1 : [0, 0.88, 0.62, 0.38, 0.18][min(abs(offset), 4)])
+                    .opacity(offset == 0 ? 1 : [0, 0.9, 0.6, 0.3][min(abs(offset), 3)])
                     .zIndex(Double(10 - abs(offset)))
                     .onTapGesture {
                         if offset != 0 { store.flowIndex = position }
@@ -139,19 +139,20 @@ struct CoverFlowStrip: View {
     }
 
     private func item(_ album: Album, centre: Bool, showDisc: Bool, turn: Double) -> some View {
-        let image = store.image(album.artwork)
+        // A small copy of the cover (about 2× its size on screen) keeps each frame cheap to draw.
+        let image = store.thumbnail(album.artwork, side: Int(coverWidth * 2))
         return VStack(spacing: 4) {
             ZStack {
                 if centre {
-                    CompactDisc(image: image, angle: store.position * 40)
-                        .animation(.linear(duration: 0.16), value: store.position)
+                    SpinningDisc(store: store, image: image)
                         .frame(width: coverWidth * 0.94)
                         .offset(x: showDisc ? coverWidth * 0.5 : 0)
                         .opacity(showDisc ? 1 : 0)
                 }
                 FlowArt(image: image, turn: turn)
                     .frame(width: coverWidth)
-                    .shadow(color: .black.opacity(centre ? 0.6 : 0.45), radius: centre ? 26 : 14, y: centre ? 18 : 10)
+                    .drawingGroup()
+                    .shadow(color: .black.opacity(centre ? 0.5 : 0.4), radius: centre ? 20 : 12, y: centre ? 14 : 8)
             }
             // Reflection on a glossy floor
             FlowArt(image: image, turn: turn)
@@ -159,7 +160,8 @@ struct CoverFlowStrip: View {
                 .scaleEffect(x: 1, y: -1)
                 .frame(height: coverWidth * 0.4, alignment: .top)
                 .clipped()
-                .mask(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.06), .clear], startPoint: .top, endPoint: .bottom))
+                .mask(LinearGradient(colors: [.white.opacity(0.26), .white.opacity(0.05), .clear], startPoint: .top, endPoint: .bottom))
+                .drawingGroup()
                 .allowsHitTesting(false)
         }
     }
@@ -208,40 +210,61 @@ struct FlowCaption: View {
     }
 }
 
-/// Songs of the selected album; the one playing is gold.
+/// Songs of the selected album.
 struct FlowTrackList: View {
     @ObservedObject var store: PlayerStore
     let album: Album
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             ForEach(Array(album.tracks.enumerated()), id: \.element.id) { number, song in
-                let current = store.currentID == song.id
-                Button {
-                    if current { store.togglePlayback() } else { store.playAlbum(album, from: song.id) }
-                } label: {
-                    HStack(spacing: 12) {
-                        Group {
-                            if current && store.playing { Image(systemName: "waveform") }
-                            else { Text("\(song.trackNumber ?? number + 1)") }
-                        }
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundColor(current ? Theme.accent : .secondary)
-                        .frame(width: 22, alignment: .trailing)
-                        Text(song.title)
-                            .font(.system(size: 14, weight: current ? .semibold : .regular))
-                            .foregroundColor(current ? Theme.accent : .primary).lineLimit(1)
-                        Spacer(minLength: 8)
-                        Text(clock(song.duration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 12).frame(height: 40)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(current ? 0.07 : 0)))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .contextMenu { SongActions(store: store, song: song, list: album.tracks) }
+                FlowTrackRow(store: store, album: album, song: song, number: song.trackNumber ?? number + 1)
             }
         }
+    }
+}
+
+private struct FlowTrackRow: View {
+    @ObservedObject var store: PlayerStore
+    let album: Album
+    let song: Track
+    let number: Int
+    @State private var hovering = false
+
+    var body: some View {
+        let current = store.currentID == song.id
+        Button {
+            if current { store.togglePlayback() } else { store.playAlbum(album, from: song.id) }
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    if current && store.playing {
+                        Image(systemName: "waveform").font(.system(size: 12, weight: .semibold))
+                    } else if hovering {
+                        Image(systemName: "play.fill").font(.system(size: 10))
+                    } else {
+                        Text("\(number)").font(.system(size: 12, weight: .medium).monospacedDigit())
+                    }
+                }
+                .foregroundColor(current ? .primary : .secondary)
+                .frame(width: 20)
+                Text(song.title)
+                    .font(.system(size: 14, weight: current ? .semibold : .regular))
+                    .foregroundColor(.primary.opacity(current ? 1 : 0.86))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(clock(song.duration)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(current ? 0.08 : hovering ? 0.045 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
+        .contextMenu { SongActions(store: store, song: song, list: album.tracks) }
     }
 }
 
@@ -276,7 +299,7 @@ struct LyricTicker: View {
     }
 }
 
-/// Inline cover flow on the album page.
+/// Inline cover flow on the album page. No box of its own: it sits on the page's album colours.
 struct AlbumFlow: View {
     @ObservedObject var store: PlayerStore
     let albums: [Album]
@@ -285,28 +308,27 @@ struct AlbumFlow: View {
 
     var body: some View {
         let album = albums[min(max(store.flowIndex, 0), albums.count - 1)]
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(spacing: 10) {
-                GeometryReader { area in
-                    CoverFlowStrip(store: store, albums: albums, coverWidth: min(area.size.width * 0.3, 230))
-                        .frame(width: area.size.width, height: area.size.height)
-                }
-                .frame(height: 330)
-                .padding(.top, 26)
-                FlowCaption(store: store, album: album, showTracks: $showTracks)
-                    .padding(.bottom, 22)
+        VStack(spacing: 14) {
+            GeometryReader { area in
+                CoverFlowStrip(store: store, albums: albums, index: store.flowIndex,
+                               playingAlbum: store.currentAlbum?.id, coverWidth: min(area.size.width * 0.3, 230))
+                    .equatable()
+                    .frame(width: area.size.width, height: area.size.height)
             }
-            .frame(maxWidth: .infinity)
-            .background(FlowBackdrop(image: store.image(album.artwork)))
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.06)))
+            .frame(height: 330)
+            .padding(.top, 18)
             .contentShape(Rectangle())
             .gesture(flowDrag(store))
+            FlowCaption(store: store, album: album, showTracks: $showTracks)
             if showTracks {
-                FlowTrackList(store: store, album: album).transition(.opacity)
+                FlowTrackList(store: store, album: album)
+                    .frame(maxWidth: 640)
+                    .padding(.top, 8)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .animation(motionOff ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: store.flowIndex)
+        .frame(maxWidth: .infinity)
+        .animation(motionOff ? nil : .spring(response: 0.4, dampingFraction: 0.88), value: store.flowIndex)
         .animation(motionOff ? nil : .spring(response: 0.5, dampingFraction: 0.85), value: store.currentAlbum?.id)
         .onAppear { store.focusFlowOnCurrent() }
     }
@@ -332,12 +354,14 @@ struct AlbumFlowStage: View {
                     .padding(.horizontal, 24).frame(height: 54)
 
                     GeometryReader { area in
-                        let listWidth: CGFloat = area.size.width > 980 ? 340 : 0
+                        let listWidth: CGFloat = area.size.width > 980 ? 330 : 0
                         let cover = max(140, min((area.size.width - listWidth) * 0.28, area.size.height * 0.42, 360))
                         HStack(spacing: 0) {
                             VStack(spacing: 18) {
                                 Spacer(minLength: 0)
-                                CoverFlowStrip(store: store, albums: albums, coverWidth: cover)
+                                CoverFlowStrip(store: store, albums: albums, index: store.flowIndex,
+                                               playingAlbum: store.currentAlbum?.id, coverWidth: cover)
+                                    .equatable()
                                     .frame(height: cover * 1.36)
                                 FlowCaption(store: store, album: album)
                                 LyricTicker(store: store, album: album).frame(height: 70)
@@ -347,25 +371,35 @@ struct AlbumFlowStage: View {
                             .contentShape(Rectangle())
                             .gesture(flowDrag(store))
                             if listWidth > 0 {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("曲目").font(.headline).padding(.horizontal, 14).padding(.top, 18)
+                                // The songs float on the right over a soft shade, no hard panel.
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("曲目").font(.system(size: 15, weight: .semibold))
+                                    Text("\(album.tracks.count) 首 · \(clock(album.seconds))")
+                                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                                        .padding(.bottom, 10)
                                     ScrollView(.vertical, showsIndicators: false) {
-                                        FlowTrackList(store: store, album: album).padding(.horizontal, 8).padding(.bottom, 24)
+                                        FlowTrackList(store: store, album: album).padding(.bottom, 24)
                                     }
+                                    .frame(maxHeight: area.size.height * 0.62)
                                 }
+                                .padding(.horizontal, 22)
                                 .frame(width: listWidth)
-                                .background(Color.black.opacity(0.22))
-                                .overlay(alignment: .leading) { Hairline(vertical: true) }
+                                .frame(maxHeight: .infinity)
+                                .background(LinearGradient(colors: [.clear, .black.opacity(0.22)], startPoint: .leading, endPoint: .trailing))
                             }
                         }
                     }
                 }
-                .background(FlowBackdrop(image: store.image(album.artwork)).ignoresSafeArea())
+                .background(
+                    Color(red: 0.06, green: 0.055, blue: 0.05)
+                        .overlay(Color.clear.artworkPalette(album.artwork, store: store, animated: false))
+                        .ignoresSafeArea()
+                )
             } else {
                 Color.black.ignoresSafeArea()
             }
         }
-        .animation(motionOff ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: store.flowIndex)
+        .animation(motionOff ? nil : .spring(response: 0.4, dampingFraction: 0.88), value: store.flowIndex)
         .animation(motionOff ? nil : .spring(response: 0.5, dampingFraction: 0.85), value: store.currentAlbum?.id)
         .onAppear { if store.flowIndex >= albums.count { store.flowIndex = 0 } }
     }

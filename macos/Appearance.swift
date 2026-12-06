@@ -264,23 +264,46 @@ struct MovingCoverBackdrop: View {
     }
 }
 
+/// Colours and colour wash of one cover, worked out once and remembered.
+@MainActor
+final class CoverLook {
+    let shades: [CoverShade]
+    let wash: NSImage?
+    private static var cache: [String: CoverLook] = [:]
+
+    init(shades: [CoverShade], wash: NSImage?) {
+        self.shades = shades
+        self.wash = wash
+    }
+
+    static func of(_ cover: String?, store: PlayerStore) -> CoverLook {
+        guard let cover else { return CoverLook(shades: CoverShade.neutral, wash: nil) }
+        if let known = cache[cover] { return known }
+        let image = store.thumbnail(cover, side: 256)
+        let look = CoverLook(shades: CoverShade.extract(image), wash: CoverWash.make(image))
+        if cache.count > 300 { cache.removeAll() }
+        cache[cover] = look
+        return look
+    }
+}
+
+/// Background coloured by a cover. A new cover fades in over the old one instead of switching at once.
 struct ArtworkPalette: ViewModifier {
     let cover: String?
     let store: PlayerStore
     let animated: Bool
-    @State private var shades = CoverShade.neutral
-    @State private var wash: NSImage?
 
     func body(content: Content) -> some View {
-        content.background(MovingCoverBackdrop(shades: shades, wash: wash, animated: animated).ignoresSafeArea())
-            .onAppear(perform: refresh)
-            .onChange(of: cover) { _ in refresh() }
-    }
-
-    private func refresh() {
-        let image = store.image(cover)
-        shades = CoverShade.extract(image)
-        wash = CoverWash.make(image)
+        content.background(
+            ZStack {
+                let look = CoverLook.of(cover, store: store)
+                MovingCoverBackdrop(shades: look.shades, wash: look.wash, animated: animated)
+                    .id(cover ?? "none")
+                    .transition(.opacity)
+            }
+            .animation(.easeInOut(duration: 0.6), value: cover)
+            .ignoresSafeArea()
+        )
     }
 }
 
