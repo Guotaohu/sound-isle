@@ -5,14 +5,12 @@ import UniformTypeIdentifiers
 struct RootView: View {
     @ObservedObject var store: PlayerStore
     @Environment(\.colorScheme) var colors
+    @Environment(\.accessibilityReduceMotion) var motionOff
     @State private var dropping = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            if store.immersive {
-                ImmersiveLyrics(store: store)
-                    .overlay(alignment: .bottom) { immersiveBar }
-            } else {
+        ZStack {
+            VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     sidebar
                     Divider()
@@ -22,19 +20,37 @@ struct RootView: View {
                         HStack(spacing: 0) {
                             LibraryBrowser(store: store).frame(maxWidth: .infinity, maxHeight: .infinity)
                             if store.lyricsPanel {
-                                Divider()
-                                LyricsPane(store: store, enlarged: false)
-                                    .frame(minWidth: 250, idealWidth: 310, maxWidth: 350)
-                                    .background(colors == .dark ? AnyView(VisualGlass(material: .sidebar)) : AnyView(Color(nsColor: .controlBackgroundColor)))
+                                HStack(spacing: 0) {
+                                    Divider()
+                                    LyricsPane(store: store, enlarged: false)
+                                        .frame(minWidth: 260, idealWidth: 320, maxWidth: 360)
+                                        .background(VisualGlass(material: .sidebar))
+                                }
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
                             }
                         }
+                        .animation(motionOff ? nil : .easeInOut(duration: 0.28), value: store.lyricsPanel)
                     }
                 }
                 .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: false)
                 Divider()
                 TransportBar(store: store)
             }
+            // The library steps back a little while immersive lyrics cover it.
+            .scaleEffect(store.immersive ? 0.955 : 1)
+            .opacity(store.immersive ? 0.35 : 1)
+            .allowsHitTesting(!store.immersive)
+            .accessibilityHidden(store.immersive)
+
+            if store.immersive {
+                ImmersiveLyrics(store: store)
+                    .overlay(alignment: .bottom) { immersiveBar }
+                    .shadow(color: .black.opacity(0.45), radius: 30, y: -6)
+                    .transition(.move(edge: .bottom))
+                    .zIndex(1)
+            }
         }
+        .animation(motionOff ? .easeInOut(duration: 0.18) : .spring(response: 0.58, dampingFraction: 0.9), value: store.immersive)
         .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 790, minHeight: 515)
         .preferredColorScheme(.dark)

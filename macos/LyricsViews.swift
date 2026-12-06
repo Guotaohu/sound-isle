@@ -8,13 +8,18 @@ struct LyricsPane: View {
     @State private var motionReady = false
     @State private var timing = false
 
-    private var lyricSize: CGFloat { enlarged ? 34 : 18 }
-    private var soft: Color { enlarged ? .white.opacity(0.42) : .secondary }
+    private var lyricSize: CGFloat { enlarged ? 34 : 16.5 }
+    private func lineColor(_ index: Int) -> Color {
+        guard let active = store.activeLine else { return .white.opacity(enlarged ? 0.42 : 0.5) }
+        if index == active { return .white }
+        return .white.opacity(index < active ? (enlarged ? 0.32 : 0.3) : (enlarged ? 0.42 : 0.5))
+    }
     private var adjusted: Bool { abs(store.currentLyrics?.adjustment ?? 0) >= 0.05 }
 
     var body: some View {
         VStack(spacing: 0) {
             header
+            if !enlarged, let song = store.current { nowPlaying(song) }
             if store.current == nil {
                 blank("先选择一首歌曲", "music.note")
             } else if let lyrics = store.currentLyrics {
@@ -71,7 +76,7 @@ struct LyricsPane: View {
         GeometryReader { bounds in
             ScrollViewReader { reader in
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: enlarged ? 30 : 15) {
+                    LazyVStack(alignment: .leading, spacing: enlarged ? 30 : 19) {
                         ForEach(lyrics.lines.indices, id: \.self) { i in
                             let line = lyrics.lines[i]
                             if !line.text.isEmpty {
@@ -81,12 +86,14 @@ struct LyricsPane: View {
                                     store.seek(max(0, line.time + lyrics.adjustment))
                                 } label: {
                                     Text(line.text)
-                                        .font(.system(size: lyricSize, weight: enlarged ? .bold : .medium))
-                                        .foregroundColor(active ? .primary : soft)
-                                        .lineSpacing(enlarged ? 8 : 4)
+                                        .font(.system(size: active && !enlarged ? 18 : lyricSize,
+                                                      weight: enlarged || active ? .bold : .semibold))
+                                        .foregroundColor(lineColor(i))
+                                        .lineSpacing(enlarged ? 8 : 6)
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .scaleEffect(enlarged && active ? 1.04 : 1, anchor: .leading)
+                                        .shadow(color: active ? .white.opacity(enlarged ? 0.18 : 0.12) : .clear, radius: 12)
                                         .animation(motionOff ? nil : .easeOut(duration: 0.3), value: active)
                                         .contentShape(Rectangle())
                                 }
@@ -95,10 +102,15 @@ struct LyricsPane: View {
                             }
                         }
                     }
-                    .padding(.horizontal, enlarged ? 25 : 17)
-                    .padding(.top, bounds.size.height * 0.21)
+                    .padding(.horizontal, enlarged ? 25 : 22)
+                    .padding(.top, bounds.size.height * 0.24)
                     .padding(.bottom, bounds.size.height * 0.6)
                 }
+                // Lines fade in and out at the top and bottom edges instead of being cut off.
+                .mask(LinearGradient(stops: [
+                    .init(color: .clear, location: 0), .init(color: .black, location: enlarged ? 0.07 : 0.1),
+                    .init(color: .black, location: enlarged ? 0.9 : 0.86), .init(color: .clear, location: 1),
+                ], startPoint: .top, endPoint: .bottom))
                 .overlay(alignment: .bottom) {
                     if !following {
                         Button { following = true; scroll(reader) } label: {
@@ -126,6 +138,22 @@ struct LyricsPane: View {
                 .onAppear { scroll(reader, animate: false) }
             }
         }
+    }
+
+    /// Small cover, title and artist at the top of the side panel.
+    private func nowPlaying(_ song: Track) -> some View {
+        HStack(spacing: 11) {
+            Cover(image: store.image(store.artwork(for: song)), radius: 7).frame(width: 44)
+                .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(song.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
+                Text(song.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 4)
+        .padding(.bottom, 10)
     }
 
     private func scroll(_ reader: ScrollViewProxy, animate: Bool = true) {
