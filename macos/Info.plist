@@ -16,6 +16,13 @@
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticTermination</key><false/>
+  <key>SUFeedURL</key><string>https://github.com/Guotaohu/sound-isle/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>KetGjMrHnzH1spAKP4OY5w2jrGUiobO3Xj9YuAKgG/o=</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUAllowsAutomaticUpdates</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>86400</integer>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SURequireSignedFeed</key><true/>
   <key>NSHumanReadableCopyright</key><string>声屿 · 本地音乐播放器</string>
 </dict>
 </plist>

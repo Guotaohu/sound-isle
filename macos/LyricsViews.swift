@@ -3,13 +3,14 @@ import SwiftUI
 struct LyricsPane: View {
     @ObservedObject var store: PlayerStore
     var enlarged: Bool
-    @Environment(\.colorScheme) var scheme
     @Environment(\.accessibilityReduceMotion) var motionOff
     @State private var following = true
     @State private var motionReady = false
+    @State private var timing = false
 
-    private var lyricSize: CGFloat { enlarged ? 31 : 18 }
-    private var soft: Color { enlarged && scheme == .dark ? .white.opacity(0.69) : .secondary }
+    private var lyricSize: CGFloat { enlarged ? 34 : 18 }
+    private var soft: Color { enlarged ? .white.opacity(0.42) : .secondary }
+    private var adjusted: Bool { abs(store.currentLyrics?.adjustment ?? 0) >= 0.05 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,9 +19,11 @@ struct LyricsPane: View {
                 blank("先选择一首歌曲", "music.note")
             } else if let lyrics = store.currentLyrics {
                 if lyrics.lines.isEmpty {
-                    ScrollView { Text(lyrics.plain).font(.system(size: enlarged ? 24 : 15))
-                        .foregroundStyle(.primary).lineSpacing(8).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(enlarged ? 28 : 18) }
+                    ScrollView(.vertical, showsIndicators: false) {
+                        Text(lyrics.plain).font(.system(size: enlarged ? 26 : 15, weight: enlarged ? .semibold : .regular))
+                            .foregroundStyle(.primary).lineSpacing(enlarged ? 12 : 8).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(enlarged ? 28 : 18)
+                    }
                 } else { scrollingLyrics(lyrics) }
             } else {
                 VStack(spacing: 16) {
@@ -34,7 +37,7 @@ struct LyricsPane: View {
                 .padding(.top, 36)
             }
         }
-        .onChange(of: store.currentID) { _ in following = true }
+        .onChange(of: store.currentID) { _ in following = true; timing = false }
         .onAppear { motionReady = true }
     }
 
@@ -47,14 +50,10 @@ struct LyricsPane: View {
             Button { store.lyricsDialog = true } label: { Image(systemName: "globe") }
                 .help("联网搜索歌词").accessibilityLabel("联网搜索歌词").disabled(store.current == nil)
             if let lyrics = store.currentLyrics, !lyrics.lines.isEmpty {
-                Menu {
-                    Button("提前 0.2 秒") { store.adjustLyrics(-0.2) }
-                    Button("延后 0.2 秒") { store.adjustLyrics(0.2) }
-                    if lyrics.adjustment != 0 {
-                        Button("恢复原始时间") { store.resetLyricsAdjustment() }
-                    }
-                } label: { Image(systemName: "clock") }
-                .menuStyle(.borderlessButton).fixedSize().help("歌词时间微调")
+                Button { timing.toggle() } label: { Image(systemName: "timer") }
+                    .foregroundColor(adjusted ? Color.accentColor : nil)
+                    .help("调整歌词时间").accessibilityLabel("调整歌词时间")
+                    .popover(isPresented: $timing, arrowEdge: .bottom) { LyricTimingPanel(store: store) }
             }
             if !enlarged {
                 Button { store.immersive = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
@@ -71,21 +70,24 @@ struct LyricsPane: View {
     private func scrollingLyrics(_ lyrics: Lyrics) -> some View {
         GeometryReader { bounds in
             ScrollViewReader { reader in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: enlarged ? 23 : 15) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: enlarged ? 30 : 15) {
                         ForEach(lyrics.lines.indices, id: \.self) { i in
                             let line = lyrics.lines[i]
                             if !line.text.isEmpty {
+                                let active = store.activeLine == i
                                 Button {
                                     following = true
                                     store.seek(max(0, line.time + lyrics.adjustment))
                                 } label: {
                                     Text(line.text)
-                                        .font(.system(size: lyricSize, weight: enlarged ? .semibold : .medium))
-                                        .foregroundColor(store.activeLine == i ? .primary : soft)
-                                        .lineSpacing(enlarged ? 7 : 4)
+                                        .font(.system(size: lyricSize, weight: enlarged ? .bold : .medium))
+                                        .foregroundColor(active ? .primary : soft)
+                                        .lineSpacing(enlarged ? 8 : 4)
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
+                                        .scaleEffect(enlarged && active ? 1.04 : 1, anchor: .leading)
+                                        .animation(motionOff ? nil : .easeOut(duration: 0.3), value: active)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -97,15 +99,30 @@ struct LyricsPane: View {
                     .padding(.top, bounds.size.height * 0.21)
                     .padding(.bottom, bounds.size.height * 0.6)
                 }
-                .overlay(alignment: .bottomTrailing) {
+                .overlay(alignment: .bottom) {
                     if !following {
-                        Button("回到当前歌词") { following = true; scroll(reader) }
-                            .padding(12)
+                        Button { following = true; scroll(reader) } label: {
+                            Label("回到当前歌词", systemImage: "arrow.uturn.down")
+                                .font(.system(size: 13, weight: .semibold))
+                                .padding(.horizontal, 16).padding(.vertical, 9)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .overlay(Capsule().strokeBorder(.white.opacity(0.14)))
+                                .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+                        }
+                        .buttonStyle(.plain)
+                        // Stay above the control bar when it slides up in immersive mode.
+                        .padding(.bottom, enlarged && store.immersiveBar ? 98 : 22)
+                        .animation(.easeOut(duration: 0.3), value: store.immersiveBar)
+                        .transition(.opacity)
                     }
                 }
-                .background(ScrollObserver { following = false })
+                .background(ScrollObserver {
+                    following = false
+                    if enlarged && store.immersiveBar { withAnimation(.easeIn(duration: 0.2)) { store.immersiveBar = false } }
+                })
                 .onChange(of: store.activeLine) { _ in if following { scroll(reader) } }
                 .onChange(of: store.currentID) { _ in scroll(reader, animate: false) }
+                .onChange(of: lyrics.adjustment) { _ in if following { scroll(reader) } }
                 .onAppear { scroll(reader, animate: false) }
             }
         }
@@ -113,8 +130,8 @@ struct LyricsPane: View {
 
     private func scroll(_ reader: ScrollViewProxy, animate: Bool = true) {
         let index = store.activeLine ?? 0
-        withAnimation(animate && motionReady && !motionOff ? .easeInOut(duration: 0.25) : nil) {
-            reader.scrollTo(index, anchor: UnitPoint(x: 0, y: 0.39))
+        withAnimation(animate && motionReady && !motionOff ? .easeInOut(duration: 0.3) : nil) {
+            reader.scrollTo(index, anchor: UnitPoint(x: 0, y: 0.37))
         }
     }
 
@@ -123,6 +140,48 @@ struct LyricsPane: View {
             Image(systemName: symbol).font(.system(size: 24, weight: .light))
             Text(title).font(.headline)
         }.foregroundStyle(.secondary).frame(maxWidth: .infinity)
+    }
+}
+
+/// Small panel behind the timer icon: move the lyrics earlier or later for this song.
+struct LyricTimingPanel: View {
+    @ObservedObject var store: PlayerStore
+
+    var body: some View {
+        let value = store.currentLyrics?.adjustment ?? 0
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("歌词时间").font(.headline)
+                Spacer()
+                Text(describe(value)).font(.callout.monospacedDigit()).foregroundColor(.accentColor)
+            }
+            HStack(spacing: 6) {
+                step("早 0.5 秒", -0.5)
+                step("早 0.1", -0.1)
+                step("晚 0.1", 0.1)
+                step("晚 0.5 秒", 0.5)
+            }
+            Button("恢复原来的时间") { store.resetLyricsAdjustment() }
+                .buttonStyle(.borderless)
+                .foregroundColor(.secondary)
+                .frame(maxWidth: .infinity)
+                .disabled(abs(value) < 0.05)
+        }
+        .padding(15)
+        .frame(width: 310)
+    }
+
+    private func describe(_ value: Double) -> String {
+        if abs(value) < 0.05 { return "未调整" }
+        return (value < 0 ? "提前 " : "延后 ") + String(format: "%.1f 秒", abs(value))
+    }
+
+    private func step(_ title: String, _ delta: Double) -> some View {
+        Button { store.adjustLyrics(delta) } label: {
+            Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .help(delta < 0 ? "歌词提前 \(String(format: "%.1f", -delta)) 秒" : "歌词延后 \(String(format: "%.1f", delta)) 秒")
     }
 }
 
@@ -156,7 +215,6 @@ struct ImmersiveLyrics: View {
                 Spacer()
                 Text("沉浸歌词").font(.headline)
                 Spacer()
-                AppearanceMenu(store: store)
                 Button { NSApp.keyWindow?.toggleFullScreen(nil) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     .help("全屏").accessibilityLabel("全屏")
             }
@@ -167,11 +225,16 @@ struct ImmersiveLyrics: View {
             GeometryReader { bounds in
                 HStack(spacing: 38) {
                     VStack(spacing: 16) {
-                        Cover(image: store.image(store.current.flatMap { store.artwork(for: $0) }), radius: 21)
-                            .frame(width: min(460, bounds.size.width * 0.32, bounds.size.height * 0.72))
-                            .shadow(color: .black.opacity(0.29), radius: 28, y: 13)
+                        Button { store.immersive = false } label: {
+                            Cover(image: store.image(store.current.flatMap { store.artwork(for: $0) }), radius: 21)
+                                .frame(width: min(460, bounds.size.width * 0.32, bounds.size.height * 0.68))
+                                .shadow(color: .black.opacity(0.35), radius: 30, y: 14)
+                        }
+                        .buttonStyle(.plain)
+                        .help("收起沉浸歌词")
+                        .accessibilityLabel("收起沉浸歌词")
                         if let song = store.current {
-                            Text(song.title).font(.system(size: 31, weight: .semibold)).lineLimit(2)
+                            Text(song.title).font(.system(size: 31, weight: .bold)).lineLimit(2)
                             HStack(spacing: 7) {
                                 Button(song.artist) { store.navigate(.artist(song.artistID)) }
                                 Text("·")
@@ -183,12 +246,13 @@ struct ImmersiveLyrics: View {
                     .multilineTextAlignment(.center)
 
                     LyricsPane(store: store, enlarged: true)
-                        .frame(width: min(730, max(240, bounds.size.width * 0.53)))
+                        .frame(width: min(760, max(240, bounds.size.width * 0.54)))
                 }
                 .padding(.horizontal, bounds.size.width < 850 ? 18 : 32)
                 .padding(.bottom, 12)
             }
         }
+        .foregroundColor(.white)
         .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store)
     }
 }

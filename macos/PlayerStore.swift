@@ -42,6 +42,8 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var duration: Double = 0
     @Published private(set) var importing: String? = nil
     @Published private(set) var profiles: [String: WikiProfile] = [:]
+    /// Artist ID → photo file in the artwork folder ("" means none was found).
+    @Published private(set) var artistPhotos: [String: String] = [:]
     @Published var problem: AppProblem?
     @Published var shelf: Shelf = .home
     @Published var query: String = ""
@@ -53,9 +55,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var volume = UserDefaults.standard.object(forKey: "volume") as? Double ?? 0.8 {
         didSet { audio?.volume = Float(volume); UserDefaults.standard.set(volume, forKey: "volume") }
     }
-    @Published var appearance = UserDefaults.standard.string(forKey: "appearance") ?? "system" {
-        didSet { UserDefaults.standard.set(appearance, forKey: "appearance") }
-    }
+    @Published var immersiveBar = false
     @Published var coverFlow = UserDefaults.standard.bool(forKey: "coverFlow") {
         didSet { UserDefaults.standard.set(coverFlow, forKey: "coverFlow") }
     }
@@ -71,6 +71,8 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var timer: Timer?
     private var safeToWrite = true
     private let images = NSCache<NSString, NSImage>()
+    private var photoQueue: [(id: String, name: String)] = []
+    private var photoWorker: Task<Void, Never>?
 
     var current: Track? { currentID.flatMap { byID[$0] } }
     var currentLyrics: Lyrics? { current?.lyrics }
@@ -88,6 +90,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         if let raw = UserDefaults.standard.data(forKey: "wikiProfiles"),
            let known = try? JSONDecoder().decode([String: WikiProfile].self, from: raw) { profiles = known }
+        artistPhotos = UserDefaults.standard.dictionary(forKey: "artistPhotos") as? [String: String] ?? [:]
         reindex()
         if let value = UserDefaults.standard.string(forKey: "currentTrack"), let id = UUID(uuidString: value), byID[id] != nil {
             currentID = id
@@ -234,6 +237,47 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func setProfile(_ profile: WikiProfile, for key: String) {
         profiles[key] = profile
         if let data = try? JSONEncoder().encode(profiles) { UserDefaults.standard.set(data, forKey: "wikiProfiles") }
+    }
+
+    func removeProfile(_ key: String) {
+        profiles[key] = nil
+        if let data = try? JSONEncoder().encode(profiles) { UserDefaults.standard.set(data, forKey: "wikiProfiles") }
+    }
+
+    /// The singer's photo if one was found online, otherwise an album cover.
+    func artistImage(_ artist: Artist) -> String? {
+        if let file = artistPhotos[artist.id], !file.isEmpty { return file }
+        return artist.artwork
+    }
+
+    /// Looks the singer's photo up online once; the result is kept on disk.
+    func wantArtistPhoto(_ artist: Artist) {
+        guard artistPhotos[artist.id] == nil, artist.name != "未知歌手",
+              !photoQueue.contains(where: { $0.id == artist.id }) else { return }
+        photoQueue.append((id: artist.id, name: artist.name))
+        if photoWorker == nil { photoWorker = Task { [weak self] in await self?.runPhotoQueue() } }
+    }
+
+    private func runPhotoQueue() async {
+        while !photoQueue.isEmpty {
+            let next = photoQueue.removeFirst()
+            do {
+                if let data = try await MusicServices.shared.artistPhoto(next.name),
+                   let bitmap = NSBitmapImageRep(data: data),
+                   let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.88]) {
+                    let file = "artist-" + UUID().uuidString + ".jpg"
+                    try jpeg.write(to: LibraryDisk.artwork.appendingPathComponent(file), options: .atomic)
+                    artistPhotos[next.id] = file
+                } else {
+                    artistPhotos[next.id] = ""
+                }
+                UserDefaults.standard.set(artistPhotos, forKey: "artistPhotos")
+            } catch {
+                // Network trouble: leave it unknown so it is tried again next time.
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        photoWorker = nil
     }
 
     private func setQueue(_ ids: [UUID], first: UUID?) {

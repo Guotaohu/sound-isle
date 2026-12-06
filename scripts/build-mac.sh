@@ -40,17 +40,10 @@ cp "$root/macos/Info.plist" "$APP/Contents/Info.plist"
 plist="$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$plist"
-if [[ -n "${SPARKLE_PUBLIC_KEY:-}" ]]; then
-  [[ "$SPARKLE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]
-  feed="${SPARKLE_FEED_URL:-https://github.com/Guotaohu/sound-isle/releases/latest/download/appcast.xml}"
-  [[ "$feed" == https://* ]]
-  /usr/libexec/PlistBuddy -c "Add :SUFeedURL string $feed" "$plist"
-  /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $SPARKLE_PUBLIC_KEY" "$plist"
-  /usr/libexec/PlistBuddy -c 'Add :SUEnableAutomaticChecks bool true' "$plist"
-  /usr/libexec/PlistBuddy -c 'Add :SUAllowsAutomaticUpdates bool true' "$plist"
-  /usr/libexec/PlistBuddy -c 'Add :SUVerifyUpdateBeforeExtraction bool true' "$plist"
-  /usr/libexec/PlistBuddy -c 'Add :SURequireSignedFeed bool true' "$plist"
-fi
+# The update feed and public key live in macos/Info.plist; check they are well formed.
+public_key="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$plist")"
+[[ "$public_key" =~ ^[A-Za-z0-9+/]{43}=$ ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$plist")" == https://* ]]
 plutil -lint "$plist"
 
 ditto "$sparkle/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"

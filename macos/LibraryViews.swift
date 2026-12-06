@@ -11,6 +11,7 @@ struct RootView: View {
         VStack(spacing: 0) {
             if store.immersive {
                 ImmersiveLyrics(store: store)
+                    .overlay(alignment: .bottom) { immersiveBar }
             } else {
                 HStack(spacing: 0) {
                     sidebar
@@ -30,14 +31,15 @@ struct RootView: View {
                     }
                 }
                 .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: false)
+                Divider()
+                TransportBar(store: store)
             }
-            Divider()
-            TransportBar(store: store)
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 790, minHeight: 515)
-        .preferredColorScheme(store.appearance == "light" ? .light : store.appearance == "dark" ? .dark : nil)
+        .preferredColorScheme(.dark)
         .onExitCommand { if store.immersive { store.immersive = false } }
+        .onChange(of: store.immersive) { _ in store.immersiveBar = false }
         .onDrop(of: [UTType.fileURL], isTargeted: $dropping, perform: importDrop)
         .overlay {
             if dropping {
@@ -51,6 +53,28 @@ struct RootView: View {
         }
         .sheet(isPresented: $store.queueDialog) { QueueSheet(store: store) }
         .sheet(item: $store.inspected) { TrackDetails(store: store, initial: $0) }
+    }
+
+    /// In immersive mode the control bar stays hidden. Moving the mouse to the bottom edge slides it up.
+    private var immersiveBar: some View {
+        ZStack(alignment: .bottom) {
+            Color.clear
+                .frame(height: 30)
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    if inside && !store.immersiveBar { withAnimation(.easeOut(duration: 0.28)) { store.immersiveBar = true } }
+                }
+            if store.immersiveBar {
+                VStack(spacing: 0) {
+                    Divider()
+                    TransportBar(store: store)
+                }
+                .onHover { inside in
+                    if !inside { withAnimation(.easeIn(duration: 0.25)) { store.immersiveBar = false } }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
     }
 
     private var sidebar: some View {
@@ -97,7 +121,6 @@ struct RootView: View {
             }
             TextField("搜索歌曲、歌手、专辑", text: $store.query)
                 .textFieldStyle(.roundedBorder).frame(minWidth: 140, idealWidth: 220, maxWidth: 260)
-            AppearanceMenu(store: store)
             Button { store.chooseMusic() } label: { Label("导入音乐", systemImage: "plus") }
                 .keyboardShortcut("o")
         }
@@ -129,23 +152,10 @@ private final class DroppedFiles: @unchecked Sendable {
     var urls: [URL] { lock.lock(); defer { lock.unlock() }; return values }
 }
 
-struct AppearanceMenu: View {
-    @ObservedObject var store: PlayerStore
-    var body: some View {
-        Menu {
-            Picker("外观", selection: $store.appearance) {
-                Text("跟随系统").tag("system")
-                Text("浅色").tag("light")
-                Text("深色").tag("dark")
-            }
-        } label: { Image(systemName: "circle.lefthalf.filled").accessibilityLabel("外观") }
-        .menuStyle(.borderlessButton).fixedSize().help("浅色 / 深色")
-    }
-}
-
 struct LibraryBrowser: View {
     @ObservedObject var store: PlayerStore
     @State private var wiki: WikiSelection?
+    @State private var contentWidth: CGFloat = 900
     private let columns = [GridItem(.adaptive(minimum: 113, maximum: 220), spacing: 16)]
 
     var body: some View {
@@ -161,6 +171,11 @@ struct LibraryBrowser: View {
             }
             .onChange(of: store.shelf) { _ in reader.scrollTo("top") }
         }
+        .background(GeometryReader { area in
+            Color.clear
+                .onAppear { contentWidth = area.size.width }
+                .onChange(of: area.size.width) { contentWidth = $0 }
+        })
         .background(.regularMaterial)
         .sheet(item: $wiki) { WikiLookup(store: store, selection: $0) }
     }
@@ -262,7 +277,8 @@ struct LibraryBrowser: View {
             ForEach(store.artists) { artist in
                 Button { store.navigate(.artist(artist.id)) } label: {
                     VStack(spacing: 7) {
-                        Cover(image: store.image(artist.artwork), radius: 160)
+                        Cover(image: store.image(store.artistImage(artist)), radius: 160)
+                            .onAppear { store.wantArtistPhoto(artist) }
                         Text(artist.name).font(.headline).lineLimit(1)
                         Text("\(artist.tracks.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
                     }
@@ -305,7 +321,8 @@ struct LibraryBrowser: View {
                 Spacer()
             }
             Text("专辑资料").font(.headline)
-            profileCard(key: "album:" + album.id, query: album.name + " " + album.artist, info: [
+            profileCard(key: "album:" + album.id, query: album.name + " " + album.artist, title: album.name,
+                        subtitle: album.artist, kind: "专辑", picture: album.artwork, info: [
                 ("收录曲目", "\(album.tracks.count) 首"), ("总时长", clock(album.seconds)),
                 ("发行年份", album.year ?? ""), ("流派", album.tracks.compactMap(\.genre).first ?? ""),
                 ("唱片公司", album.tracks.compactMap(\.label).first ?? ""),
@@ -318,7 +335,8 @@ struct LibraryBrowser: View {
         let albums = store.albums.filter { album in album.tracks.contains { $0.artistID == artist.id } }
         return VStack(alignment: .leading, spacing: 17) {
             HStack(spacing: 20) {
-                Cover(image: store.image(artist.artwork), radius: 110).frame(width: 125)
+                Cover(image: store.image(store.artistImage(artist)), radius: 110).frame(width: 125)
+                    .onAppear { store.wantArtistPhoto(artist) }
                 VStack(alignment: .leading, spacing: 9) {
                     heading(artist.name, "歌手")
                     if let first = artist.tracks.first {
@@ -328,29 +346,134 @@ struct LibraryBrowser: View {
                 Spacer()
             }
             Text("歌手资料").font(.headline)
-            profileCard(key: "artist:" + artist.id, query: artist.name,
-                        info: [("收录专辑", "\(albums.count) 张"), ("收录歌曲", "\(artist.tracks.count) 首")])
+            profileCard(key: "artist:" + artist.id, query: artist.name, title: artist.name, subtitle: nil, kind: "歌手",
+                        picture: store.artistImage(artist), info: [
+                ("收录专辑", "\(albums.count) 张"), ("收录歌曲", "\(artist.tracks.count) 首"),
+                ("总时长", clock(artist.tracks.reduce(0) { $0 + $1.duration })),
+                ("流派", artist.tracks.compactMap(\.genre).first ?? ""),
+                ("格式", Array(Set(artist.tracks.map(\.format))).sorted().joined(separator: " / ")),
+            ])
             albumGrid(albums)
             songs(artist.tracks)
         }
     }
 
-    private func profileCard(key: String, query: String, info: [(String, String)]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(info.filter { !$0.1.isEmpty }.map(ProfileField.init)) { field in
-                HStack {
-                    Text(field.id).foregroundStyle(.secondary).frame(width: 92, alignment: .leading)
-                    Text(field.value).textSelection(.enabled)
+    /// Two-column profile: the encyclopedia text on the left, picture and facts on the right.
+    private func profileCard(key: String, query: String, title: String, subtitle: String?, kind: String,
+                             picture: String?, info: [(String, String)]) -> some View {
+        let fields = info.filter { !$0.1.isEmpty }.map(ProfileField.init)
+        let profile = store.profiles[key]
+        let wide = contentWidth > 760
+        let image = store.image(picture)
+
+        let side = VStack(alignment: .leading, spacing: 14) {
+            Cover(image: image, radius: 16)
+                .frame(width: wide ? 240 : 112)
+                .shadow(color: .black.opacity(0.38), radius: 18, y: 10)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 19, weight: .bold)).lineLimit(2)
+                if let subtitle { Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            VStack(spacing: 0) {
+                ForEach(fields) { field in
+                    Divider().opacity(0.6)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(field.id).font(.callout).foregroundStyle(.secondary)
+                        Spacer(minLength: 12)
+                        Text(field.value).font(.callout.weight(.semibold).monospacedDigit())
+                            .multilineTextAlignment(.trailing).lineLimit(2).textSelection(.enabled)
+                    }
+                    .padding(.vertical, 9)
                 }
+                Divider().opacity(0.6)
             }
-            if let profile = store.profiles[key] {
-                Text(profile.extract).lineSpacing(5).textSelection(.enabled)
-                Link("维基百科 · \(profile.title)", destination: profile.link).font(.caption)
-            }
-            Button("联网查找简介") { wiki = WikiSelection(id: key, term: query) }.controlSize(.small)
         }
-        .padding(13).frame(maxWidth: .infinity, alignment: .leading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 9))
+        .frame(width: wide ? 240 : nil, alignment: .leading)
+
+        let main = VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Text(kind + "简介").font(.system(size: 13, weight: .bold)).foregroundColor(.accentColor)
+                Rectangle().fill(Color.accentColor.opacity(0.5)).frame(width: 34, height: 1)
+            }
+            if let profile {
+                ProfileText(text: profile.extract)
+                HStack(spacing: 14) {
+                    Link("维基百科 · \(profile.title)", destination: profile.link)
+                    Link("CC BY-SA 4.0", destination: URL(string: "https://creativecommons.org/licenses/by-sa/4.0/")!)
+                }
+                .font(.caption)
+                .padding(.top, 4)
+            } else {
+                Text("还没有\(kind)简介。可以从维基百科联网查找，找到后会保存在这里。")
+                    .font(.system(size: 15)).foregroundStyle(.secondary).lineSpacing(6)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Button { wiki = WikiSelection(id: key, term: query) } label: {
+                    Label(profile == nil ? "联网查找简介" : "更换联网资料", systemImage: "globe")
+                }
+                if profile != nil { Button("移除简介") { store.removeProfile(key) } }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(alignment: .topTrailing) {
+            Text("\u{201C}").font(.custom("Georgia-Bold", size: 170)).foregroundColor(Color.accentColor.opacity(0.09))
+                .offset(x: 6, y: -52).allowsHitTesting(false).accessibilityHidden(true)
+        }
+
+        return Group {
+            if wide {
+                HStack(alignment: .top, spacing: 38) { main; side }
+            } else {
+                VStack(alignment: .leading, spacing: 22) { side; main }
+            }
+        }
+        .padding(wide ? 32 : 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ProfileBackdrop(image: image))
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.08)))
+        .shadow(color: .black.opacity(0.25), radius: 24, y: 12)
+    }
+}
+
+/// Encyclopedia text: long text folds after nine lines; very short text reads like a quote.
+private struct ProfileText: View {
+    let text: String
+    @State private var open = false
+
+    var body: some View {
+        let short = text.count <= 90
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text)
+                .font(.system(size: short ? 22 : 14.5, weight: short ? .semibold : .regular))
+                .foregroundColor(.white.opacity(short ? 0.96 : 0.86))
+                .lineSpacing(short ? 9 : 8)
+                .lineLimit(open || short ? nil : 9)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if text.count > 300 {
+                Button(open ? "收起" : "展开全文") { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } }
+                    .buttonStyle(.plain).foregroundColor(.accentColor).font(.callout.weight(.semibold))
+            }
+        }
+    }
+}
+
+/// Dark card ground with a soft wash of the picture's colours and a little grain.
+private struct ProfileBackdrop: View {
+    let image: NSImage?
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(white: 0.15), Color(white: 0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let wash = CoverWash.make(image) {
+                Image(nsImage: wash).resizable().interpolation(.high)
+                    .saturation(1.4).blur(radius: 55).opacity(0.5)
+                    .mask(LinearGradient(colors: [.clear, .black.opacity(0.4), .black], startPoint: .leading, endPoint: .trailing))
+            }
+            Image(nsImage: Grain.image).resizable(resizingMode: .tile).blendMode(.overlay).opacity(0.06)
+        }
     }
 }
 

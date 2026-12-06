@@ -9,7 +9,7 @@ import Sparkle
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store = PlayerStore()
     private var window: NSWindow!
-    private var appearance: AnyCancellable?
+    private var nowPlayingTitle: AnyCancellable?
 
     #if SPARKLE_UPDATES
     private var updater: SPUStandardUpdaterController?
@@ -27,10 +27,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.collectionBehavior = [.fullScreenPrimary]
         window.center()
         window.setFrameAutosaveName("SoundIsleNativeWindow")
-        appearance = store.$appearance.sink { [weak self] value in
-            self?.window.appearance = value == "dark" ? NSAppearance(named: .darkAqua) :
-                value == "light" ? NSAppearance(named: .aqua) : nil
-        }
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: .darkAqua)
+        // Show the song that is playing in the window title (Dock, Mission Control, Window menu).
+        nowPlayingTitle = store.$currentID.combineLatest(store.$playing)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _, playing in
+                guard let self else { return }
+                if let song = self.store.current {
+                    self.window.title = (playing ? "♪ " : "") + song.title
+                    self.window.subtitle = song.artist
+                } else {
+                    self.window.title = "声屿"
+                    self.window.subtitle = ""
+                }
+            }
         #if SPARKLE_UPDATES
         if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") is String,
            Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") is String {

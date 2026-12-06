@@ -25,4 +25,6 @@
 
 `macos/` 包含 SwiftUI、AppKit 界面和本地播放逻辑。GitHub Actions 在 Mac 构建机上编译并验证 DMG。Apple 芯片 Mac 上也可运行 `scripts/build-mac.sh`。
 
-测试分支构建的 DMG 在对应 Actions 构建的 artifacts 中。稳定发布使用 `v2.x.y` 标签。仓库的 Actions Secret `SPARKLE_PRIVATE_KEY` 与 Actions Variable `SPARKLE_PUBLIC_KEY` 来自同一组 Sparkle EdDSA 密钥。发布时验证更新签名，并将 DMG、更新 ZIP、appcast.xml 和 FFmpeg 对应源码放在同一个 Release。源码和文档位于公开仓库，私钥仅存于签名环境。
+每次推送都会在 GitHub 的 Mac 构建机上编译并检查应用；测试分支的 DMG 在对应构建的 artifacts 里。
+
+发布新版本：修改 `macos/Info.plist` 里的 `CFBundleShortVersionString`，推送到 `main`。如果这个版本还没有发布，构建会用仓库 Secret `SPARKLE_PRIVATE_KEY` 给更新包签名，并在 Release 里放上 DMG、更新 ZIP、`appcast.xml` 和 FFmpeg 对应源码。已安装的声屿会通过 `appcast.xml` 发现新版本并自动更新。更新公钥写在 `macos/Info.plist`（`SUPublicEDKey`），私钥只存在仓库 Secret 里。

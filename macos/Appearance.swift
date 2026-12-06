@@ -98,14 +98,51 @@ struct CoverShade {
     }
 }
 
+/// A tiny copy of the cover. Scaled up and blurred it turns into soft colour fields.
+enum CoverWash {
+    @MainActor static func make(_ image: NSImage?) -> NSImage? {
+        guard let image else { return nil }
+        let size = 18
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
+                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = graphics
+        graphics.imageInterpolation = .high
+        image.draw(in: NSRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size)))
+        NSGraphicsContext.restoreGraphicsState()
+        let wash = NSImage(size: NSSize(width: size, height: size))
+        wash.addRepresentation(bitmap)
+        return wash
+    }
+}
+
+/// Fine film grain, made once and tiled over the background for texture.
+enum Grain {
+    @MainActor static let image: NSImage = {
+        let size = 180
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
+                                      bitsPerSample: 8, samplesPerPixel: 1, hasAlpha: false, isPlanar: false,
+                                      colorSpaceName: .deviceWhite, bytesPerRow: size, bitsPerPixel: 8)!
+        if let pixels = bitmap.bitmapData {
+            for index in 0..<(size * size) { pixels[index] = UInt8.random(in: 0...255) }
+        }
+        let image = NSImage(size: NSSize(width: size, height: size))
+        image.addRepresentation(bitmap)
+        return image
+    }()
+}
+
 struct MovingCoverBackdrop: View {
     let shades: [CoverShade]
+    var wash: NSImage? = nil
     @Environment(\.colorScheme) var scheme
     @Environment(\.accessibilityReduceMotion) var motionOff
     var animated = true
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.04, paused: motionOff || !animated)) { tick in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motionOff || !animated)) { tick in
             scene(at: tick.date)
         }
         .allowsHitTesting(false)
@@ -115,12 +152,41 @@ struct MovingCoverBackdrop: View {
     private func scene(at date: Date) -> some View {
         let light = scheme == .light
         let ground = shades[0].color(light: light, ground: true)
-        let time: Double = (motionOff || !animated) ? 0 : date.timeIntervalSinceReferenceDate
+        let time: Double = (motionOff || !animated) ? 0 : date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 36_000)
         return ZStack {
             ground
+            if let wash {
+                GeometryReader { area in
+                    let side = max(area.size.width, area.size.height) * 1.5
+                    ZStack {
+                        Image(nsImage: wash).resizable().interpolation(.high)
+                            .frame(width: side, height: side)
+                            .rotationEffect(.degrees((time * 4.5).truncatingRemainder(dividingBy: 360)))
+                            .offset(x: CGFloat(cos(time / 9)) * area.size.width * 0.09,
+                                    y: CGFloat(sin(time / 11)) * area.size.height * 0.09)
+                            .opacity(animated ? 0.62 : 0.34)
+                        Image(nsImage: wash).resizable().interpolation(.high)
+                            .frame(width: side * 0.78, height: side * 0.78)
+                            .rotationEffect(.degrees(90 - (time * 6.5).truncatingRemainder(dividingBy: 360)))
+                            .offset(x: CGFloat(sin(time / 7)) * area.size.width * 0.12,
+                                    y: CGFloat(cos(time / 13)) * area.size.height * 0.1)
+                            .opacity(animated ? 0.45 : 0.22)
+                    }
+                    .frame(width: area.size.width, height: area.size.height)
+                    .saturation(1.5)
+                    .blur(radius: 46)
+                    .drawingGroup()
+                }
+            }
             Canvas { context, size in paint(context, size: size, time: time, light: light) }
+                .opacity(wash == nil ? 1 : 0.62)
+            // Darken the edges so the lyrics stay easy to read.
+            RadialGradient(colors: [.clear, .black.opacity(0.48)], center: .center, startRadius: 120, endRadius: 1100)
             LinearGradient(colors: [.clear, ground.opacity(light ? 0.25 : 0.38)], startPoint: .leading, endPoint: .trailing)
+            Image(nsImage: Grain.image).resizable(resizingMode: .tile)
+                .blendMode(.overlay).opacity(0.075)
         }
+        .clipped()
     }
 
     private func paint(_ context: GraphicsContext, size: CGSize, time: Double, light: Bool) {
@@ -149,14 +215,19 @@ struct ArtworkPalette: ViewModifier {
     let store: PlayerStore
     let animated: Bool
     @State private var shades = CoverShade.neutral
+    @State private var wash: NSImage?
 
     func body(content: Content) -> some View {
-        content.background(MovingCoverBackdrop(shades: shades, animated: animated))
+        content.background(MovingCoverBackdrop(shades: shades, wash: wash, animated: animated))
             .onAppear(perform: refresh)
             .onChange(of: cover) { _ in refresh() }
     }
 
-    private func refresh() { shades = CoverShade.extract(store.image(cover)) }
+    private func refresh() {
+        let image = store.image(cover)
+        shades = CoverShade.extract(image)
+        wash = CoverWash.make(image)
+    }
 }
 
 extension View {
