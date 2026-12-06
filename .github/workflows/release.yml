@@ -47,6 +47,24 @@ jobs:
           otool -L "$binary" | grep Sparkle
           if otool -L "$binary" | grep -q WebKit; then exit 1; fi
           codesign --verify --deep --strict "dist/声屿.app"
+      - name: Exercise update signing with a temporary key
+        if: github.ref_type != 'tag'
+        env:
+          ZIP: ${{ steps.build.outputs.zip }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          umask 077
+          signing_test="$(mktemp -d "$RUNNER_TEMP/sound-isle-signing.XXXXXX")"
+          trap 'rm -rf "$signing_test"' EXIT
+          xcrun swift -e 'import CryptoKit; import Foundation; let key = Curve25519.Signing.PrivateKey(); print(key.rawRepresentation.base64EncodedString()); print(key.publicKey.rawRepresentation.base64EncodedString())' > "$signing_test/keys"
+          IFS= read -r test_key < "$signing_test/keys"
+          echo "::add-mask::$test_key"
+          public_key="$(tail -n 1 "$signing_test/keys")"
+          cp "dist/声屿.app/Contents/Info.plist" "$signing_test/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Delete :SUPublicEDKey' "$signing_test/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $public_key" "$signing_test/Info.plist"
+          printf '%s\n' "$test_key" | bash scripts/sign-update.sh "$ZIP" "$signing_test/Info.plist" "$GITHUB_REPOSITORY" "v$VERSION" "$signing_test/appcast.xml"
       - name: Keep the installable DMG with this build
         uses: actions/upload-artifact@v4
         with:
@@ -68,13 +86,7 @@ jobs:
             echo "::error::Set the SPARKLE_PRIVATE_KEY secret and the matching SPARKLE_PUBLIC_KEY variable before publishing."
             exit 1
           fi
-          sign_tool=".deps/sparkle-2.10.1/bin/sign_update"
-          signature="$(printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$sign_tool" --ed-key-file - "$ZIP")"
-          python3 scripts/make-appcast.py "$ZIP" "dist/声屿.app/Contents/Info.plist" "$GITHUB_REPOSITORY" "$RELEASE_TAG" dist/appcast.xml <<< "$signature"
-          verification="$(python3 -c 'import sys,xml.etree.ElementTree as E; print(E.parse(sys.argv[1]).find(".//enclosure").attrib["{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature"])' dist/appcast.xml)"
-          xcrun swift scripts/verify-update.swift "$ZIP" "$SPARKLE_PUBLIC_KEY" "$verification"
-          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$sign_tool" --ed-key-file - dist/appcast.xml
-          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$sign_tool" --ed-key-file - --verify dist/appcast.xml
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | bash scripts/sign-update.sh "$ZIP" "dist/声屿.app/Contents/Info.plist" "$GITHUB_REPOSITORY" "$RELEASE_TAG" dist/appcast.xml
           unset SPARKLE_PRIVATE_KEY
           gh release create "$RELEASE_TAG" "$DMG" "$ZIP" dist/appcast.xml .deps/ffmpeg-8.1.3.tar.xz \
             --verify-tag --title "声屿 $RELEASE_TAG" --notes-file .github/release-notes.md --latest
