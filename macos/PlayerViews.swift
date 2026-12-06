@@ -2,30 +2,30 @@ import SwiftUI
 
 struct TransportBar: View {
     @ObservedObject var store: PlayerStore
-    @Environment(\.colorScheme) var colors
     @State private var seeking = false
     @State private var position: Double = 0
 
     var body: some View {
-        HStack(spacing: 16) {
-            nowPlaying.frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
-            VStack(spacing: 7) {
+        HStack(spacing: 20) {
+            nowPlaying.frame(width: 220, alignment: .leading)
+            VStack(spacing: 5) {
                 buttons
                 HStack(spacing: 8) {
-                    Text(clock(seeking ? position : store.position)).frame(width: 35, alignment: .trailing)
-                    Slider(value: Binding(get: { seeking ? position : store.position }, set: {
-                        if seeking { position = $0 } else { store.seek($0) }
-                    }), in: 0...max(0.1, store.duration), onEditingChanged: { active in
-                        if active { position = store.position }
-                        else if seeking { store.seek(position) }
-                        seeking = active
-                    }).accessibilityLabel("播放进度").disabled(store.duration <= 0)
-                    Text(clock(store.duration)).frame(width: 35, alignment: .leading)
+                    Text(clock(seeking ? position : store.position)).frame(width: 34, alignment: .trailing)
+                    ThinSlider(value: Binding(get: { seeking ? position : store.position }, set: { position = $0 }),
+                               range: 0...max(0.1, store.duration),
+                               onEditing: { active in
+                                   if active { position = store.position; seeking = true }
+                                   else { store.seek(position); seeking = false }
+                               })
+                        .disabled(store.duration <= 0)
+                        .accessibilityLabel("播放进度")
+                    Text(clock(store.duration)).frame(width: 34, alignment: .leading)
                 }
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                .frame(minWidth: 200, maxWidth: 540)
+                .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.secondary)
             }
-            HStack(spacing: 10) {
+            .frame(width: 330)
+            HStack(spacing: 14) {
                 playerButton(store.lyricsPanel ? "quote.bubble.fill" : "quote.bubble", "歌词侧栏") {
                     store.immersive = false
                     store.lyricsPanel.toggle()
@@ -33,66 +33,153 @@ struct TransportBar: View {
                 playerButton(store.immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                              store.immersive ? "收起沉浸歌词" : "沉浸歌词") { store.immersive.toggle() }
                 playerButton("list.bullet", "播放队列") { store.queueDialog = true }
-                Image(systemName: store.volume > 0 ? "speaker.wave.2" : "speaker.slash")
-                Slider(value: $store.volume, in: 0...1).frame(width: 62).accessibilityLabel("音量")
-            }.frame(minWidth: 172, maxWidth: .infinity, alignment: .trailing)
-        }
-        .padding(.horizontal, 18).frame(height: 76)
-        .background(
-            ZStack {
-                VisualGlass(material: .hudWindow)
-                Color.black.opacity(0.42)
+                HStack(spacing: 6) {
+                    Image(systemName: store.volume > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                    ThinSlider(value: $store.volume, range: 0...1).frame(width: 70).accessibilityLabel("音量")
+                }
             }
-            .ignoresSafeArea()
-        )
-        .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
+            .frame(width: 220, alignment: .trailing)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 64)
+        .barGlass()
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity)
     }
 
     private var nowPlaying: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
             Button { store.immersive.toggle() } label: {
-                Cover(image: store.image(store.current.flatMap { store.artwork(for: $0) }), radius: 7).frame(width: 46)
+                Cover(image: store.image(store.current.flatMap { store.artwork(for: $0) }), radius: 6).frame(width: 40)
             }
             .buttonStyle(.plain)
             .help(store.immersive ? "收起沉浸歌词" : "展开沉浸歌词")
             .accessibilityLabel(store.immersive ? "收起沉浸歌词" : "展开沉浸歌词")
             if let song = store.current {
-                VStack(alignment: .leading, spacing: 4) {
-                    Button(song.title) { store.inspected = song }.lineLimit(1).font(.system(size: 13, weight: .semibold))
-                    Button(song.artist) { store.navigate(.artist(song.artistID)) }.lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Button(song.title) { store.inspected = song }.lineLimit(1).font(.system(size: 12.5, weight: .semibold))
+                    Button(song.artist) { store.navigate(.artist(song.artistID)) }.lineLimit(1).font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }.buttonStyle(.plain)
+                Spacer(minLength: 4)
                 playerButton(song.favorite ? "heart.fill" : "heart", "收藏") { store.favorite(song.id) }
+                    .foregroundColor(song.favorite ? Theme.accent : nil)
             } else {
                 Text("尚未选择歌曲").font(.callout).foregroundStyle(.secondary)
             }
         }
     }
 
+    /// Plain glyphs like Apple Music: no circles, the play button is just bigger.
     private var buttons: some View {
-        HStack(spacing: 13) {
-            playerButton("shuffle", "随机播放") { store.toggleShuffle() }.foregroundColor(store.shuffling ? .accentColor : nil)
-            playerButton("backward.end.fill", "上一首") { store.advance(-1) }
+        HStack(spacing: 24) {
+            glyph("shuffle", "随机播放", size: 12.5, tint: store.shuffling ? Theme.accent : .secondary) { store.toggleShuffle() }
+            glyph("backward.fill", "上一首", size: 16, tint: .primary) { store.advance(-1) }
             Button { store.togglePlayback() } label: {
-                if store.loadingAudio { ProgressView().controlSize(.small).frame(width: 29, height: 29) }
-                else {
-                    Image(systemName: store.playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(Theme.ink)
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(Theme.accent))
-                        .shadow(color: Theme.accent.opacity(0.3), radius: 8, y: 2)
+                Group {
+                    if store.loadingAudio { ProgressView().controlSize(.small) }
+                    else { Image(systemName: store.playing ? "pause.fill" : "play.fill").font(.system(size: 22)) }
                 }
-            }.buttonStyle(.plain)
-                .accessibilityLabel(store.playing ? "暂停" : "播放").disabled(store.current == nil)
-            playerButton("forward.end.fill", "下一首") { store.advance(1) }
-            playerButton(store.repeatMode.icon, store.repeatMode.name) { store.nextRepeat() }
-                .foregroundColor(store.repeatMode == .off ? nil : .accentColor)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressGlyphStyle())
+            .foregroundColor(.primary)
+            .accessibilityLabel(store.playing ? "暂停" : "播放").help(store.playing ? "暂停（空格）" : "播放（空格）")
+            .disabled(store.current == nil)
+            glyph("forward.fill", "下一首", size: 16, tint: .primary) { store.advance(1) }
+            glyph(store.repeatMode.icon, store.repeatMode.name, size: 12.5, tint: store.repeatMode == .off ? .secondary : Theme.accent) { store.nextRepeat() }
         }
     }
 
+    private func glyph(_ icon: String, _ label: String, size: CGFloat, tint: Color, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: size)).frame(width: 22, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(PressGlyphStyle())
+        .foregroundColor(tint)
+        .help(label).accessibilityLabel(label)
+    }
+
     private func playerButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).frame(width: 18, height: 20) }
-            .buttonStyle(.borderless).help(label).accessibilityLabel(label)
+        Button(action: action) { Image(systemName: icon).font(.system(size: 13)).frame(width: 18, height: 20).contentShape(Rectangle()) }
+            .buttonStyle(PressGlyphStyle()).foregroundColor(.secondary).help(label).accessibilityLabel(label)
+    }
+}
+
+/// Glyph buttons that dim and shrink a little when pressed.
+struct PressGlyphStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.55 : 1)
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
+/// A thin track like Apple Music; it grows and shows a knob while the pointer is over it.
+struct ThinSlider: View {
+    @Binding var value: Double
+    var range: ClosedRange<Double>
+    var onEditing: (Bool) -> Void = { _ in }
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+    @State private var dragging = false
+
+    var body: some View {
+        GeometryReader { area in
+            let span = max(range.upperBound - range.lowerBound, 0.0001)
+            let fraction = CGFloat(min(max((value - range.lowerBound) / span, 0), 1))
+            let active = (hovering || dragging) && enabled
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.16)).frame(height: active ? 5 : 3)
+                Capsule().fill(Color.white.opacity(active ? 0.95 : 0.7))
+                    .frame(width: max(0, area.size.width * fraction), height: active ? 5 : 3)
+                Circle().fill(Color.white).frame(width: 11, height: 11)
+                    .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                    .offset(x: area.size.width * fraction - 5.5)
+                    .opacity(active ? 1 : 0)
+            }
+            .frame(width: area.size.width, height: area.size.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    guard enabled else { return }
+                    if !dragging { dragging = true; onEditing(true) }
+                    value = range.lowerBound + Double(min(max(drag.location.x / max(area.size.width, 1), 0), 1)) * span
+                }
+                .onEnded { _ in
+                    guard dragging else { return }
+                    onEditing(false)
+                    dragging = false
+                })
+        }
+        .frame(height: 14)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering || dragging)
+    }
+}
+
+extension View {
+    /// Floating bar: Liquid Glass on macOS 26, dark frosted glass before that.
+    @ViewBuilder
+    func barGlass() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular.tint(Color.black.opacity(0.25)), in: shape)
+                .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
+        } else {
+            self.background(ZStack { VisualGlass(material: .hudWindow); Color.black.opacity(0.3) }.clipShape(shape))
+                .overlay(shape.strokeBorder(Color.white.opacity(0.09)))
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        }
+        #else
+        self.background(ZStack { VisualGlass(material: .hudWindow); Color.black.opacity(0.3) }.clipShape(shape))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.09)))
+            .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        #endif
     }
 }
 

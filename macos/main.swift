@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var nowPlayingTitle: AnyCancellable?
     private var keyMonitor: Any?
+    private var mouseMonitor: Any?
+    private var hideAfterFullScreen = false
 
     #if SPARKLE_UPDATES
     private var updater: SPUStandardUpdaterController?
@@ -24,7 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = "声屿"
         // The title bar takes the colour of the window below it instead of a grey strip.
         window.titlebarAppearsTransparent = true
-        window.backgroundColor = NSColor(red: 0.075, green: 0.07, blue: 0.065, alpha: 1)
+        // Not opaque, so the sidebar can show a blur of the desktop behind the window.
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.contentViewController = hosting
         window.delegate = self
         window.contentMinSize = NSSize(width: 790, height: 515)
@@ -56,14 +60,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Keyboard: handled here so it works wherever the focus is, except while typing in a text field.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.window else { return event }
-            if let editor = self.window.firstResponder as? NSTextView, editor.isEditable { return event }
+            if let editor = self.window.firstResponder as? NSTextView, editor.isEditable {
+                // Esc leaves the search field; space in an empty search field still plays / pauses.
+                if event.keyCode == 53 { self.window.makeFirstResponder(nil); return nil }
+                if event.keyCode == 49, editor.string.isEmpty {
+                    self.window.makeFirstResponder(nil)
+                    self.store.togglePlayback()
+                    return nil
+                }
+                return event
+            }
             return self.store.handleKey(event) ? nil : event
+        }
+        // Clicking anywhere outside the search field takes the typing focus away from it.
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, event.window === self.window,
+                  let editor = self.window.firstResponder as? NSTextView else { return event }
+            let field = (editor.delegate as? NSView) ?? editor
+            if !field.bounds.contains(field.convert(event.locationInWindow, from: nil)) {
+                self.window.makeFirstResponder(nil)
+            }
+            return event
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        // Don't start with the cursor in the search field, so the space bar plays music right away.
+        for delay in [0.05, 0.4] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.window.makeFirstResponder(nil) }
+        }
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool { sender.orderOut(nil); return false }
+    /// Closing keeps the music playing. In full screen, leave full screen first, otherwise an empty black space remains.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender.styleMask.contains(.fullScreen) {
+            hideAfterFullScreen = true
+            sender.toggleFullScreen(nil)
+        } else {
+            sender.orderOut(nil)
+        }
+        return false
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        if hideAfterFullScreen {
+            hideAfterFullScreen = false
+            window.orderOut(nil)
+        }
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         showWindow(nil)

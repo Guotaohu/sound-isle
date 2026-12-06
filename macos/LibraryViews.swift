@@ -45,18 +45,17 @@ struct RootView: View {
                         }
                         .animation(motionOff ? nil : .easeInOut(duration: 0.28), value: store.lyricsPanel)
                     }
+                    .background(
+                        Color(red: 0.075, green: 0.07, blue: 0.065)
+                            .overlay(Color.clear.artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: false).opacity(0.55))
+                            .ignoresSafeArea()
+                    )
                 }
                 // Translucent control bar across the bottom; the library scrolls underneath it.
                 TransportBar(store: store)
             }
-            .background(
-                Color(red: 0.075, green: 0.07, blue: 0.065)
-                    .overlay(Color.clear.artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: false).opacity(0.55))
-                    .ignoresSafeArea()
-            )
-            // The library steps back a little while a full-window view covers it.
-            .scaleEffect(store.immersive || store.flowStage ? 0.955 : 1)
-            .opacity(store.immersive || store.flowStage ? 0.35 : 1)
+            // The library dims while a full-window view slides over it.
+            .overlay(Color.black.opacity(store.immersive || store.flowStage ? 0.55 : 0).ignoresSafeArea().allowsHitTesting(false))
             .allowsHitTesting(!store.immersive && !store.flowStage)
             .accessibilityHidden(store.immersive || store.flowStage)
 
@@ -75,7 +74,6 @@ struct RootView: View {
         }
         .animation(motionOff ? .easeInOut(duration: 0.18) : .spring(response: 0.58, dampingFraction: 0.9), value: store.immersive)
         .animation(motionOff ? .easeInOut(duration: 0.18) : .spring(response: 0.58, dampingFraction: 0.9), value: store.flowStage)
-        .background(Color(red: 0.075, green: 0.07, blue: 0.065).ignoresSafeArea())
         .tint(Theme.accent)
         .accentColor(Theme.accent)
         .frame(minWidth: 790, minHeight: 515)
@@ -130,7 +128,7 @@ struct RootView: View {
                 Button { store.navigate(item) } label: {
                     HStack {
                         Image(systemName: item.icon).frame(width: 19)
-                            .foregroundColor(selected(item) ? Theme.accent : nil)
+                            .foregroundColor(Theme.accent)
                         Text(item.label)
                         Spacer()
                     }
@@ -150,9 +148,9 @@ struct RootView: View {
         .padding(.bottom, Layout.barClearance - 8)
         .frame(width: 184)
         .frame(maxHeight: .infinity, alignment: .top)
-        // Dark frosted glass that runs up under the transparent title bar.
+        // See-through frosted glass that blurs the desktop behind the window, like Apple Music.
         .background(
-            ZStack { VisualGlass(material: .sidebar); Color.black.opacity(0.38) }.ignoresSafeArea()
+            ZStack { VisualGlass(material: .sidebar, blending: .behindWindow); Color.black.opacity(0.14) }.ignoresSafeArea()
         )
     }
 

@@ -79,6 +79,7 @@ struct PillButtonStyle: ButtonStyle {
 
 struct VisualGlass: NSViewRepresentable {
     let material: NSVisualEffectView.Material
+    var blending: NSVisualEffectView.BlendingMode = .withinWindow
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         updateNSView(view, context: context)
@@ -86,7 +87,7 @@ struct VisualGlass: NSViewRepresentable {
     }
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
         view.material = material
-        view.blendingMode = .withinWindow
+        view.blendingMode = blending
         view.state = .followsWindowActiveState
     }
 }
