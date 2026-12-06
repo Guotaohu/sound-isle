@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = "声屿"
         // The title bar takes the colour of the window below it instead of a grey strip.
         window.titlebarAppearsTransparent = true
+        // The song name is not drawn in the title bar any more; the toolbar row moves up into that space.
+        // (The title is still set, so Mission Control and the Window menu show the song.)
+        window.titleVisibility = .hidden
         window.isOpaque = true
         window.backgroundColor = NSColor(red: 0.075, green: 0.07, blue: 0.065, alpha: 1)
         window.contentViewController = hosting

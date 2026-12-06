@@ -93,6 +93,11 @@ struct Track: Identifiable, Codable, Hashable {
     var lyrics: Lyrics? = nil
 
     var url: URL { URL(fileURLWithPath: path) }
+    /// Name of the USB stick or external disk the song is on, if any (/Volumes/<name>/…).
+    var volumeName: String? {
+        let parts = url.pathComponents
+        return parts.count > 2 && parts[1] == "Volumes" ? parts[2] : nil
+    }
     var format: String { url.pathExtension.uppercased() }
     var albumID: String { folded(albumArtist) + "\u{1F}" + folded(album) }
     var artistID: String { folded(artist) }

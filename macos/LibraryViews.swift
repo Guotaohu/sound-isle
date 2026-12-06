@@ -27,6 +27,8 @@ struct RootView: View {
     @State private var dropping = false
     /// Room kept for the lyrics panel. Changed in one step, never animated, so the library doesn't jitter.
     @State private var libraryInset: CGFloat = 0
+    /// The toolbar is light, so it moves together with the sliding panel (it is pushed, not jumped).
+    @State private var toolbarInset: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -35,7 +37,7 @@ struct RootView: View {
                     sidebar
                     Hairline(vertical: true)
                     VStack(spacing: 0) {
-                        toolbar.frame(minWidth: 0).padding(.trailing, libraryInset)
+                        toolbar.frame(minWidth: 0).padding(.trailing, toolbarInset)
                         LibraryBrowser(store: store)
                             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                             .clipped()
@@ -59,8 +61,14 @@ struct RootView: View {
                         }
                     }
                     .animation(motionOff ? nil : .easeInOut(duration: 0.3), value: store.lyricsPanel)
-                        .onAppear { libraryInset = store.lyricsPanel ? Layout.lyricsWidth + 1 : 0 }
+                        .onAppear {
+                            libraryInset = store.lyricsPanel ? Layout.lyricsWidth + 1 : 0
+                            toolbarInset = libraryInset
+                        }
                         .onChange(of: store.lyricsPanel) { open in
+                            withAnimation(motionOff ? nil : .easeInOut(duration: 0.3)) {
+                                toolbarInset = open ? Layout.lyricsWidth + 1 : 0
+                            }
                             var instant = Transaction()
                             instant.disablesAnimations = true
                             if open {
@@ -74,6 +82,8 @@ struct RootView: View {
                         }
                     .frame(minWidth: 0, maxWidth: .infinity)
                 }
+                // Everything starts at the very top of the window; the title bar has no text now.
+                .ignoresSafeArea(.container, edges: .top)
                 // Dark colours taken from the cover of the song that is playing.
                 .background(
                     Color(red: 0.06, green: 0.055, blue: 0.05)
@@ -164,7 +174,7 @@ struct RootView: View {
                 Image(systemName: "waveform").font(.title2).foregroundStyle(Theme.accent)
                 Text("声屿").font(.system(size: 23, weight: .semibold))
             }
-            .padding(.horizontal, 12).padding(.bottom, 22)
+            .padding(.horizontal, 12).padding(.top, 34).padding(.bottom, 22)
             ForEach([Shelf.home, .songs, .albums, .artists, .favorites], id: \.self) { item in
                 Button { store.navigate(item) } label: {
                     HStack {
@@ -180,6 +190,11 @@ struct RootView: View {
             }
             Spacer()
             Text("\(store.tracks.count) 首本地歌曲").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 11)
+            if !store.offline.isEmpty {
+                Label("\(store.offline.count) 首在未连接的磁盘上", systemImage: "externaldrive.badge.xmark")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 11)
+                    .help("插上 U 盘或移动硬盘后就能播放，不需要重新导入")
+            }
             Button { store.chooseMusic(folders: true) } label: { Label("导入文件夹", systemImage: "folder.badge.plus") }
                 .buttonStyle(PillButtonStyle())
                 .padding(.top, 6)
@@ -188,6 +203,7 @@ struct RootView: View {
         .padding(.bottom, 18)
         .frame(width: 184)
         .frame(maxHeight: .infinity, alignment: .top)
+        .background(WindowDragArea())
         .background(Color.black.opacity(0.34).ignoresSafeArea())
     }
 
@@ -222,6 +238,8 @@ struct RootView: View {
         }
         .padding(.horizontal, 20)
         .frame(height: 50)
+        .padding(.top, 6)
+        .background(WindowDragArea())
     }
 
     private func importDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -663,6 +681,10 @@ private struct SongRow: View {
                     Cover(image: store.image(store.artwork(for: song)), radius: 6).frame(width: 34)
                     Text(song.title).fontWeight(selected ? .semibold : .regular)
                         .foregroundColor(selected ? Theme.accent : .primary).lineLimit(1)
+                    if store.offline.contains(song.id) {
+                        Image(systemName: "externaldrive.badge.xmark").font(.system(size: 11)).foregroundStyle(.secondary)
+                            .help("这首歌在「\(song.volumeName ?? "外接磁盘")」上，磁盘现在没有连接")
+                    }
                     Spacer(minLength: 4)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help("播放 \(song.title)")
@@ -687,6 +709,7 @@ private struct SongRow: View {
             .fill(Color.white.opacity(selected ? 0.075 : hovering ? 0.045 : 0)))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .strokeBorder(Color.white.opacity(selected ? 0.07 : 0), lineWidth: 1))
+        .opacity(store.offline.contains(song.id) ? 0.45 : 1)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
     }

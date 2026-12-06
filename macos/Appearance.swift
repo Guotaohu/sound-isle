@@ -79,6 +79,19 @@ struct PillButtonStyle: ButtonStyle {
     }
 }
 
+/// Empty space you can drag the window by (and double-click to zoom), used behind the toolbar row
+/// and the sidebar now that the title bar has no text.
+struct WindowDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: event) }
+        }
+    }
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
 struct VisualGlass: NSViewRepresentable {
     let material: NSVisualEffectView.Material
     var blending: NSVisualEffectView.BlendingMode = .withinWindow

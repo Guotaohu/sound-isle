@@ -41,6 +41,8 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var importing: String? = nil
+    /// Songs whose file can't be reached right now, usually because their USB stick or disk is unplugged.
+    @Published private(set) var offline: Set<UUID> = []
     @Published private(set) var profiles: [String: WikiProfile] = [:]
     /// Artist ID → photo file in the artwork folder ("" means none was found).
     @Published private(set) var artistPhotos: [String: String] = [:]
@@ -101,6 +103,8 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
            let known = try? JSONDecoder().decode([String: WikiProfile].self, from: raw) { profiles = known }
         artistPhotos = UserDefaults.standard.dictionary(forKey: "artistPhotos") as? [String: String] ?? [:]
         reindex()
+        refreshAvailability()
+        watchDrives()
         repairGarbledNames()
         if let value = UserDefaults.standard.string(forKey: "currentTrack"), let id = UUID(uuidString: value), byID[id] != nil {
             currentID = id
@@ -217,6 +221,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             if currentID == nil { currentID = newTracks.first?.id; duration = current?.duration ?? 0 }
             save()
+            refreshAvailability()
             importing = nil
         }
     }
@@ -252,6 +257,42 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func favorite(_ id: UUID) { change(id) { $0.favorite.toggle() } }
+
+    // MARK: USB sticks and external disks
+    //
+    // Songs on a removable drive stay in the library when it is unplugged: covers, names and lyrics are
+    // kept by the app. They are shown dimmed, skipped by "next", and play again as soon as it is back.
+
+    private func refreshAvailability() {
+        offline = Set(tracks.filter { !FileManager.default.fileExists(atPath: $0.path) }.map(\.id))
+    }
+
+    private func watchDrives() {
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let volume = note.userInfo?[NSWorkspace.localizedVolumeNameUserInfoKey] as? String
+                Task { @MainActor in self?.drivesChanged(volume: volume, mounted: name == NSWorkspace.didMountNotification) }
+            }
+        }
+    }
+
+    private func drivesChanged(volume: String?, mounted: Bool) {
+        let before = offline
+        refreshAvailability()
+        if mounted {
+            let back = before.subtracting(offline).count
+            if back > 0 { notify("「\(volume ?? "磁盘")」已连接，\(back) 首歌曲可以播放了") }
+        } else {
+            let gone = offline.subtracting(before).count
+            if let song = current, offline.contains(song.id), playing || loadingAudio {
+                releaseAudio()
+                notify("「\(volume ?? "磁盘")」已移除，播放已停止")
+            } else if gone > 0 {
+                notify("「\(volume ?? "磁盘")」已移除，\(gone) 首歌曲暂时不能播放")
+            }
+        }
+    }
 
     // MARK: Play queue
 
@@ -521,9 +562,20 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         let index = currentID.flatMap { queue.firstIndex(of: $0) } ?? (direction > 0 ? -1 : queue.count)
+        // Step over songs whose drive is unplugged.
         var candidate = index + direction
-        if !queue.indices.contains(candidate), repeatMode == .queue { candidate = direction > 0 ? 0 : queue.count - 1 }
-        guard queue.indices.contains(candidate), let next = byID[queue[candidate]] else { return }
+        var tries = 0
+        while tries < queue.count {
+            if !queue.indices.contains(candidate) {
+                guard repeatMode == .queue else { break }
+                candidate = direction > 0 ? 0 : queue.count - 1
+            }
+            if !offline.contains(queue[candidate]) { break }
+            candidate += direction
+            tries += 1
+        }
+        guard tries < queue.count, queue.indices.contains(candidate), let next = byID[queue[candidate]],
+              !offline.contains(next.id) else { return }
         open(next, at: 0, autoplay: true)
     }
 
@@ -546,7 +598,12 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         duration = track.duration
         UserDefaults.standard.set(track.id.uuidString, forKey: "currentTrack")
         guard FileManager.default.fileExists(atPath: track.path) else {
-            problem = AppProblem("找不到音乐文件。请把文件移回原位置，或重新导入。")
+            offline.insert(track.id)
+            if let volume = track.volumeName {
+                problem = AppProblem("「\(track.title)」在外接磁盘「\(volume)」上。\n插上这个 U 盘或硬盘后就能播放，不需要重新导入。")
+            } else {
+                problem = AppProblem("找不到音乐文件。请把文件移回原位置，或重新导入。")
+            }
             return
         }
         if let player = try? AVAudioPlayer(contentsOf: track.url), player.prepareToPlay() {

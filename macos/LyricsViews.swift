@@ -74,6 +74,8 @@ struct LyricsPane: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, enlarged ? 22 : 14)
         .frame(height: 44)
+        // In the side panel the header lines up with the toolbar row at the top of the window.
+        .padding(.top, enlarged ? 0 : 9)
     }
 
     // MARK: Smooth lyric scrolling
