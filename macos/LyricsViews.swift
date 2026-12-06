@@ -192,9 +192,18 @@ struct LyricsPane: View {
                 if enlarged && store.immersiveBar { withAnimation(.easeIn(duration: 0.2)) { store.immersiveBar = false } }
             })
             .onChange(of: store.activeLine) { _ in if following { glide(height) } }
-            .onChange(of: store.currentID) { _ in follow(); glide(height, animate: false) }
+            .onChange(of: store.currentID) { _ in
+                // Forget the old song's line positions; the new ones arrive with the next layout.
+                follow()
+                frames = [:]
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) { scrollY = 0 }
+            }
+            .onAppear { follow(); glide(height, animate: false) }
             .onChange(of: lyrics.adjustment) { _ in if following { glide(height) } }
             .onChange(of: height) { _ in if following { glide(height, animate: false) } }
+            .onChange(of: frames.count) { _ in if following { glide(height, animate: false) } }
         }
     }
 

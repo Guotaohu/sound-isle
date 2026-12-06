@@ -35,26 +35,30 @@ struct RootView: View {
                     sidebar
                     Hairline(vertical: true)
                     VStack(spacing: 0) {
-                        toolbar.frame(minWidth: 0)
-                        ZStack(alignment: .trailing) {
-                            LibraryBrowser(store: store)
-                                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                                .clipped()
-                                // Floating control bar over the library only, so it never covers the lyrics.
-                                .overlay { AdaptiveTransportBar(store: store) }
-                                .padding(.trailing, libraryInset)
-                            if store.lyricsPanel {
-                                HStack(spacing: 0) {
-                                    Hairline(vertical: true)
-                                    LyricsPane(store: store, enlarged: false)
-                                        .frame(width: Layout.lyricsWidth)
-                                        .clipped()
-                                }
-                                .background(ZStack { VisualGlass(material: .sidebar); Color.black.opacity(0.5) }.ignoresSafeArea())
-                                .transition(.move(edge: .trailing))
+                        toolbar.frame(minWidth: 0).padding(.trailing, libraryInset)
+                        LibraryBrowser(store: store)
+                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                            // Floating control bar over the library only, so it never covers the lyrics.
+                            .overlay { AdaptiveTransportBar(store: store) }
+                            .padding(.trailing, libraryInset)
+                    }
+                    // The lyrics panel runs the full height of the window, from the very top to the bottom,
+                    // so there is no notch where the toolbar ends.
+                    .overlay(alignment: .trailing) {
+                        if store.lyricsPanel {
+                            HStack(spacing: 0) {
+                                Hairline(vertical: true)
+                                LyricsPane(store: store, enlarged: false)
+                                    .frame(width: Layout.lyricsWidth)
+                                    .frame(maxHeight: .infinity)
+                                    .clipped()
                             }
+                            .background(ZStack { VisualGlass(material: .sidebar); Color.black.opacity(0.5) }.ignoresSafeArea())
+                            .transition(.move(edge: .trailing))
                         }
-                        .animation(motionOff ? nil : .easeInOut(duration: 0.3), value: store.lyricsPanel)
+                    }
+                    .animation(motionOff ? nil : .easeInOut(duration: 0.3), value: store.lyricsPanel)
                         .onAppear { libraryInset = store.lyricsPanel ? Layout.lyricsWidth + 1 : 0 }
                         .onChange(of: store.lyricsPanel) { open in
                             var instant = Transaction()
@@ -68,7 +72,6 @@ struct RootView: View {
                                 withTransaction(instant) { libraryInset = 0 }
                             }
                         }
-                    }
                     .frame(minWidth: 0, maxWidth: .infinity)
                 }
                 // Dark colours taken from the cover of the song that is playing.
