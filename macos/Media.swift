@@ -92,6 +92,7 @@ enum Media {
     static func looksBroken(_ value: String) -> Bool {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty || text.contains("\u{FFFD}") { return true }
+        if text.contains("??") { return true }
         let questions = text.filter { $0 == "?" }.count
         return questions >= 2 && questions * 2 >= text.count
     }
@@ -151,6 +152,11 @@ enum Media {
             for (key, value) in spotlightTags(url) where values[key] == nil {
                 if let clean = cleanTag(value) { values[key] = clean }
             }
+        }
+        // Nothing readable anywhere: keep the original text rather than lose it (e.g. a real "Why??").
+        for (key, value) in probed?.format?.tags ?? [:] where values[key.lowercased()] == nil {
+            let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty && !text.contains("\u{FFFD}") { values[key.lowercased()] = text }
         }
         return values
     }

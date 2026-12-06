@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   mac:
-    runs-on: macos-15          # Apple Silicon
+    runs-on: macos-26          # Apple Silicon, Xcode 26 (Liquid Glass)
     permissions:
       contents: write
     steps:

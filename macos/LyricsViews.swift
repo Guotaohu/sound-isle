@@ -123,7 +123,7 @@ struct LyricsPane: View {
                         }
                         .buttonStyle(.plain)
                         // Stay above the control bar when it slides up in immersive mode.
-                        .padding(.bottom, enlarged && store.immersiveBar ? 98 : 22)
+                        .padding(.bottom, enlarged && store.immersiveBar ? Layout.barClearance + 4 : 22)
                         .animation(.easeOut(duration: 0.3), value: store.immersiveBar)
                         .transition(.opacity)
                     }

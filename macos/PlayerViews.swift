@@ -37,8 +37,11 @@ struct TransportBar: View {
                 Slider(value: $store.volume, in: 0...1).frame(width: 62).accessibilityLabel("音量")
             }.frame(minWidth: 172, maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 15).frame(height: 76)
-        .background(colors == .dark ? AnyView(VisualGlass(material: .hudWindow)) : AnyView(Color(nsColor: .controlBackgroundColor)))
+        .padding(.horizontal, 16).frame(height: 72)
+        .glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: .black.opacity(0.30), radius: 22, y: 8)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 12)
     }
 
     private var nowPlaying: some View {
@@ -67,8 +70,15 @@ struct TransportBar: View {
             playerButton("backward.end.fill", "上一首") { store.advance(-1) }
             Button { store.togglePlayback() } label: {
                 if store.loadingAudio { ProgressView().controlSize(.small).frame(width: 29, height: 29) }
-                else { Image(systemName: store.playing ? "pause.fill" : "play.fill").font(.title3).frame(width: 29, height: 29) }
-            }.buttonStyle(.borderless)
+                else {
+                    Image(systemName: store.playing ? "pause.fill" : "play.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(Theme.ink)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(Theme.accent))
+                        .shadow(color: Theme.accent.opacity(0.3), radius: 8, y: 2)
+                }
+            }.buttonStyle(.plain)
                 .accessibilityLabel(store.playing ? "暂停" : "播放").disabled(store.current == nil)
             playerButton("forward.end.fill", "下一首") { store.advance(1) }
             playerButton(store.repeatMode.icon, store.repeatMode.name) { store.nextRepeat() }

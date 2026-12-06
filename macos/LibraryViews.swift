@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum Layout {
+    /// Space kept free at the bottom for the floating control bar.
+    static let barClearance: CGFloat = 96
+}
+
 struct RootView: View {
     @ObservedObject var store: PlayerStore
     @Environment(\.colorScheme) var colors
@@ -10,30 +15,27 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
+            ZStack(alignment: .bottom) {
+                HStack(spacing: 10) {
                     sidebar
-                    Divider()
                     VStack(spacing: 0) {
                         toolbar
-                        Divider()
-                        HStack(spacing: 0) {
+                        HStack(spacing: 10) {
                             LibraryBrowser(store: store).frame(maxWidth: .infinity, maxHeight: .infinity)
                             if store.lyricsPanel {
-                                HStack(spacing: 0) {
-                                    Divider()
-                                    LyricsPane(store: store, enlarged: false)
-                                        .frame(minWidth: 260, idealWidth: 320, maxWidth: 360)
-                                        .background(VisualGlass(material: .sidebar))
-                                }
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                                LyricsPane(store: store, enlarged: false)
+                                    .frame(minWidth: 260, idealWidth: 320, maxWidth: 360)
+                                    .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                    .padding(.bottom, Layout.barClearance)
+                                    .transition(.move(edge: .trailing).combined(with: .opacity))
                             }
                         }
                         .animation(motionOff ? nil : .easeInOut(duration: 0.28), value: store.lyricsPanel)
                     }
                 }
+                .padding([.leading, .trailing, .top], 10)
                 .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: false)
-                Divider()
+                // Floating glass control bar; the music library scrolls underneath it.
                 TransportBar(store: store)
             }
             // The library steps back a little while immersive lyrics cover it.
@@ -45,6 +47,7 @@ struct RootView: View {
             if store.immersive {
                 ImmersiveLyrics(store: store)
                     .overlay(alignment: .bottom) { immersiveBar }
+                    .tint(Theme.accent)
                     .shadow(color: .black.opacity(0.45), radius: 30, y: -6)
                     .transition(.move(edge: .bottom))
                     .zIndex(1)
@@ -52,6 +55,8 @@ struct RootView: View {
         }
         .animation(motionOff ? .easeInOut(duration: 0.18) : .spring(response: 0.58, dampingFraction: 0.9), value: store.immersive)
         .background(Color(nsColor: .windowBackgroundColor))
+        .tint(Theme.accent)
+        .accentColor(Theme.accent)
         .frame(minWidth: 790, minHeight: 515)
         .preferredColorScheme(.dark)
         .onExitCommand { if store.immersive { store.immersive = false } }
@@ -81,10 +86,7 @@ struct RootView: View {
                     if inside && !store.immersiveBar { withAnimation(.easeOut(duration: 0.28)) { store.immersiveBar = true } }
                 }
             if store.immersiveBar {
-                VStack(spacing: 0) {
-                    Divider()
-                    TransportBar(store: store)
-                }
+                TransportBar(store: store)
                 .onHover { inside in
                     if !inside { withAnimation(.easeIn(duration: 0.25)) { store.immersiveBar = false } }
                 }
@@ -109,17 +111,20 @@ struct RootView: View {
                     }
                     .foregroundStyle(selected(item) ? .primary : .secondary)
                     .padding(.horizontal, 10).frame(height: 37)
-                    .background(selected(item) ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    .background(selected(item) ? Color.white.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
             Spacer()
             Text("\(store.tracks.count) 首本地歌曲").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 11)
             Button { store.chooseMusic(folders: true) } label: { Label("导入文件夹", systemImage: "folder.badge.plus") }
-                .padding(.horizontal, 5).padding(.top, 5)
+                .buttonStyle(PillButtonStyle())
+                .padding(.top, 6)
         }
-        .padding(14).padding(.top, 10).frame(width: 171)
-        .background(colors == .dark ? AnyView(VisualGlass(material: .sidebar)) : AnyView(Color(nsColor: .controlBackgroundColor)))
+        .padding(12).padding(.top, 8).frame(width: 178)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.bottom, Layout.barClearance)
     }
 
     private func selected(_ item: Shelf) -> Bool {
@@ -135,14 +140,23 @@ struct RootView: View {
                 ProgressView().controlSize(.small)
                 Text(progress).foregroundStyle(.secondary).font(.caption).lineLimit(1)
             }
-            TextField("搜索歌曲、歌手、专辑", text: $store.query)
-                .textFieldStyle(.roundedBorder).frame(minWidth: 140, idealWidth: 220, maxWidth: 260)
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索歌曲、歌手、专辑", text: $store.query).textFieldStyle(.plain)
+                if !store.query.isEmpty {
+                    Button { store.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain).help("清除搜索")
+                }
+            }
+            .padding(.horizontal, 12).frame(height: 32)
+            .frame(minWidth: 150, idealWidth: 230, maxWidth: 270)
+            .glass(Capsule())
             Button { store.chooseMusic() } label: { Label("导入音乐", systemImage: "plus") }
+                .buttonStyle(PillButtonStyle(prominent: true))
                 .keyboardShortcut("o")
         }
-        .padding(.horizontal, 18)
-        .frame(height: 52)
-        .background(VisualGlass(material: .headerView))
+        .padding(.horizontal, 12)
+        .frame(height: 50)
     }
 
     private func importDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -181,7 +195,7 @@ struct LibraryBrowser: View {
                     Color.clear.frame(height: 0).id("top")
                     screen
                 }
-                .padding(.horizontal, 22).padding(.bottom, 25).padding(.top, 9)
+                .padding(.horizontal, 22).padding(.bottom, Layout.barClearance + 16).padding(.top, 14)
                 .frame(maxWidth: 1240, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
@@ -192,7 +206,8 @@ struct LibraryBrowser: View {
                 .onAppear { contentWidth = area.size.width }
                 .onChange(of: area.size.width) { contentWidth = $0 }
         })
-        .background(.regularMaterial)
+        .background(Color.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .sheet(item: $wiki) { WikiLookup(store: store, selection: $0) }
     }
 
@@ -240,8 +255,9 @@ struct LibraryBrowser: View {
                     Text(album.name).font(.system(size: 33, weight: .semibold)).lineLimit(2)
                     Text(album.artist).foregroundStyle(.secondary)
                     HStack {
-                        Button { playAlbum(album) } label: { Label("播放专辑", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
-                        Button("查看专辑") { store.navigate(.album(album.id)) }
+                        Button { playAlbum(album) } label: { Label("播放专辑", systemImage: "play.fill") }
+                            .buttonStyle(PillButtonStyle(prominent: true))
+                        Button("查看专辑") { store.navigate(.album(album.id)) }.buttonStyle(PillButtonStyle())
                     }
                 }
                 Spacer()
@@ -258,11 +274,12 @@ struct LibraryBrowser: View {
                 Text("你的本地音乐").font(.system(size: 34, weight: .semibold))
                 Text("导入歌曲，或把音乐文件和文件夹拖进窗口。").foregroundStyle(.secondary)
                 HStack {
-                    Button { store.chooseMusic() } label: { Label("导入音乐", systemImage: "plus") }.buttonStyle(.borderedProminent)
-                    Button("导入文件夹") { store.chooseMusic(folders: true) }
+                    Button { store.chooseMusic() } label: { Label("导入音乐", systemImage: "plus") }
+                        .buttonStyle(PillButtonStyle(prominent: true))
+                    Button("导入文件夹") { store.chooseMusic(folders: true) }.buttonStyle(PillButtonStyle())
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(25)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .glass(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
     }
 
@@ -312,7 +329,7 @@ struct LibraryBrowser: View {
             if songs.isEmpty { blank("这里还没有歌曲") }
             ForEach(songs) { song in
                 SongRow(store: store, song: song, list: songs)
-                Divider().opacity(0.45)
+                Divider().opacity(0.18).padding(.horizontal, 10)
             }
         }
     }
@@ -332,7 +349,8 @@ struct LibraryBrowser: View {
                             store.navigate(.artist(artist.id))
                         }
                     }.buttonStyle(.plain).foregroundStyle(.secondary)
-                    Button("播放专辑") { playAlbum(album) }.buttonStyle(.borderedProminent)
+                    Button { playAlbum(album) } label: { Label("播放专辑", systemImage: "play.fill") }
+                        .buttonStyle(PillButtonStyle(prominent: true))
                 }
                 Spacer()
             }
@@ -356,7 +374,8 @@ struct LibraryBrowser: View {
                 VStack(alignment: .leading, spacing: 9) {
                     heading(artist.name, "歌手")
                     if let first = artist.tracks.first {
-                        Button("播放全部") { store.play(first.id, in: artist.tracks) }.buttonStyle(.borderedProminent)
+                        Button { store.play(first.id, in: artist.tracks) } label: { Label("播放全部", systemImage: "play.fill") }
+                            .buttonStyle(PillButtonStyle(prominent: true))
                     }
                 }
                 Spacer()
@@ -497,16 +516,24 @@ private struct SongRow: View {
     @ObservedObject var store: PlayerStore
     let song: Track
     let list: [Track]
+    @State private var hovering = false
     var selected: Bool { song.id == store.currentID }
 
     var body: some View {
         HStack(spacing: 9) {
             Button { store.play(song.id, in: list) } label: {
                 HStack(spacing: 9) {
-                    Image(systemName: selected && store.playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 10)).frame(width: 17)
-                    Cover(image: store.image(store.artwork(for: song)), radius: 5).frame(width: 31)
-                    Text(song.title).fontWeight(selected ? .semibold : .regular).lineLimit(1)
+                    Group {
+                        if selected && store.playing {
+                            Image(systemName: "waveform").foregroundColor(Theme.accent)
+                        } else {
+                            Image(systemName: "play.fill").opacity(hovering || selected ? 1 : 0.35)
+                        }
+                    }
+                    .font(.system(size: 11)).frame(width: 17)
+                    Cover(image: store.image(store.artwork(for: song)), radius: 6).frame(width: 34)
+                    Text(song.title).fontWeight(selected ? .semibold : .regular)
+                        .foregroundColor(selected ? Theme.accent : .primary).lineLimit(1)
                     Spacer(minLength: 4)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help("播放 \(song.title)")
@@ -519,8 +546,13 @@ private struct SongRow: View {
             Button { store.inspected = song } label: { Image(systemName: "info.circle") }
                 .buttonStyle(.borderless).help("歌曲信息")
         }
-        .padding(.horizontal, 7).frame(height: 44)
-        .background(selected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 9).frame(height: 48)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(Color.white.opacity(selected ? 0.075 : hovering ? 0.045 : 0)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(Color.white.opacity(selected ? 0.07 : 0), lineWidth: 1))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
 

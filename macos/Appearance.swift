@@ -26,6 +26,55 @@ struct Cover: View {
     }
 }
 
+enum Theme {
+    /// Warm gold accent, matching the dark brown ground (instead of the system blue).
+    static let accent = Color(red: 0.90, green: 0.77, blue: 0.55)
+    static let ink = Color(red: 0.10, green: 0.09, blue: 0.08)
+}
+
+extension View {
+    /// Liquid Glass on macOS 26 and later; frosted material with a light rim on older systems.
+    @ViewBuilder
+    func glass<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            self.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            self.background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(Color.white.opacity(0.10), lineWidth: 1))
+        }
+        #else
+        self.background(.ultraThinMaterial, in: shape)
+            .overlay(shape.stroke(Color.white.opacity(0.10), lineWidth: 1))
+        #endif
+    }
+}
+
+/// Capsule buttons: gold for the main action, glass for the rest.
+struct PillButtonStyle: ButtonStyle {
+    var prominent = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let label = configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 16)
+            .frame(height: 32)
+            .contentShape(Capsule())
+        return Group {
+            if prominent {
+                label.foregroundColor(Theme.ink).background(Capsule().fill(Theme.accent))
+                    .shadow(color: Theme.accent.opacity(0.25), radius: 8, y: 3)
+            } else {
+                label.foregroundColor(.primary).glass(Capsule(), interactive: true)
+            }
+        }
+        .opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.45)
+        .scaleEffect(configuration.isPressed ? 0.97 : 1)
+        .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 struct VisualGlass: NSViewRepresentable {
     let material: NSVisualEffectView.Material
     func makeNSView(context: Context) -> NSVisualEffectView {

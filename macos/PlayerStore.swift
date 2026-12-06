@@ -227,13 +227,14 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             for song in broken where FileManager.default.fileExists(atPath: song.path) {
                 let tags = await Task.detached(priority: .utility) { await Media.reread(song.url) }.value
                 guard let self else { return }
+                func good(_ key: String) -> String? { tags[key].flatMap { Media.looksBroken($0) ? nil : $0 } }
                 self.change(song.id) { track in
                     let filename = track.url.deletingPathExtension().lastPathComponent
-                    if Media.looksBroken(track.title) { track.title = tags["title"] ?? filename }
-                    if Media.looksBroken(track.artist) { track.artist = tags["artist"] ?? "未知歌手" }
-                    if Media.looksBroken(track.album) { track.album = tags["album"] ?? "未标注专辑" }
+                    if Media.looksBroken(track.title) { track.title = good("title") ?? filename }
+                    if Media.looksBroken(track.artist), let artist = good("artist") { track.artist = artist }
+                    if Media.looksBroken(track.album), let album = good("album") { track.album = album }
                     if Media.looksBroken(track.albumArtist) {
-                        track.albumArtist = tags["album_artist"] ?? tags["albumartist"] ?? track.artist
+                        track.albumArtist = good("album_artist") ?? good("albumartist") ?? track.artist
                     }
                 }
             }
