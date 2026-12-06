@@ -58,6 +58,8 @@ struct PillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let label = configuration.label
             .font(.system(size: 13, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 16)
             .frame(height: 32)
             .contentShape(Capsule())

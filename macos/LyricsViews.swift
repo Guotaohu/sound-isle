@@ -86,15 +86,14 @@ struct LyricsPane: View {
                                     store.seek(max(0, line.time + lyrics.adjustment))
                                 } label: {
                                     Text(line.text)
-                                        .font(.system(size: active && !enlarged ? 22 : lyricSize,
-                                                      weight: enlarged || active ? .bold : .semibold))
+                                        .font(.system(size: lyricSize, weight: enlarged ? .bold : .semibold))
                                         .foregroundColor(lineColor(i))
                                         .lineSpacing(enlarged ? 8 : 7)
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .scaleEffect(enlarged && active ? 1.04 : 1, anchor: .leading)
+                                        .scaleEffect(active ? (enlarged ? 1.04 : 1.07) : 1, anchor: .leading)
                                         .shadow(color: active ? .white.opacity(enlarged ? 0.18 : 0.12) : .clear, radius: 12)
-                                        .animation(motionOff ? nil : .easeOut(duration: 0.3), value: active)
+                                        .animation(motionOff ? nil : .easeInOut(duration: 0.55), value: active)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -158,7 +157,7 @@ struct LyricsPane: View {
 
     private func scroll(_ reader: ScrollViewProxy, animate: Bool = true) {
         let index = store.activeLine ?? 0
-        withAnimation(animate && motionReady && !motionOff ? .easeInOut(duration: 0.3) : nil) {
+        withAnimation(animate && motionReady && !motionOff ? .timingCurve(0.3, 0.0, 0.2, 1, duration: 0.75) : nil) {
             reader.scrollTo(index, anchor: UnitPoint(x: 0, y: 0.37))
         }
     }

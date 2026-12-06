@@ -1,13 +1,28 @@
 import SwiftUI
 
+/// Reads the space it is given and lays the control bar out for it.
+struct AdaptiveTransportBar: View {
+    @ObservedObject var store: PlayerStore
+    var body: some View {
+        GeometryReader { area in
+            TransportBar(store: store, width: area.size.width)
+                .frame(width: area.size.width, height: area.size.height, alignment: .bottom)
+        }
+    }
+}
+
 struct TransportBar: View {
     @ObservedObject var store: PlayerStore
+    var width: CGFloat = 1100
     @State private var seeking = false
     @State private var position: Double = 0
 
+    private var roomy: Bool { width >= 860 }
+    private var narrow: Bool { width < 640 }
+
     var body: some View {
-        HStack(spacing: 20) {
-            nowPlaying.frame(width: 220, alignment: .leading)
+        HStack(spacing: narrow ? 12 : 18) {
+            nowPlaying.frame(width: narrow ? 46 : (roomy ? 220 : 160), alignment: .leading)
             VStack(spacing: 5) {
                 buttons
                 HStack(spacing: 8) {
@@ -24,7 +39,7 @@ struct TransportBar: View {
                 }
                 .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.secondary)
             }
-            .frame(width: 330)
+            .frame(width: narrow ? max(200, width - 200) : (roomy ? 330 : 280))
             HStack(spacing: 14) {
                 playerButton(store.lyricsPanel ? "quote.bubble.fill" : "quote.bubble", "歌词侧栏") {
                     store.immersive = false
@@ -33,13 +48,15 @@ struct TransportBar: View {
                 playerButton(store.immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                              store.immersive ? "收起沉浸歌词" : "沉浸歌词") { store.immersive.toggle() }
                 playerButton("list.bullet", "播放队列") { store.queueDialog = true }
-                HStack(spacing: 6) {
-                    Image(systemName: store.volume > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    ThinSlider(value: $store.volume, range: 0...1).frame(width: 70).accessibilityLabel("音量")
+                if roomy {
+                    HStack(spacing: 6) {
+                        Image(systemName: store.volume > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                        ThinSlider(value: $store.volume, range: 0...1).frame(width: 70).accessibilityLabel("音量")
+                    }
                 }
             }
-            .frame(width: 220, alignment: .trailing)
+            .frame(width: roomy ? 220 : (narrow ? 70 : 90), alignment: .trailing)
         }
         .padding(.horizontal, 16)
         .frame(height: 64)
@@ -57,15 +74,17 @@ struct TransportBar: View {
             .buttonStyle(.plain)
             .help(store.immersive ? "收起沉浸歌词" : "展开沉浸歌词")
             .accessibilityLabel(store.immersive ? "收起沉浸歌词" : "展开沉浸歌词")
-            if let song = store.current {
+            if let song = store.current, !narrow {
                 VStack(alignment: .leading, spacing: 3) {
                     Button(song.title) { store.inspected = song }.lineLimit(1).font(.system(size: 12.5, weight: .semibold))
                     Button(song.artist) { store.navigate(.artist(song.artistID)) }.lineLimit(1).font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }.buttonStyle(.plain)
                 Spacer(minLength: 4)
-                playerButton(song.favorite ? "heart.fill" : "heart", "收藏") { store.favorite(song.id) }
-                    .foregroundColor(song.favorite ? Theme.accent : nil)
-            } else {
+                if roomy {
+                    playerButton(song.favorite ? "heart.fill" : "heart", "收藏") { store.favorite(song.id) }
+                        .foregroundColor(song.favorite ? Theme.accent : nil)
+                }
+            } else if store.current == nil, !narrow {
                 Text("尚未选择歌曲").font(.callout).foregroundStyle(.secondary)
             }
         }
@@ -73,7 +92,7 @@ struct TransportBar: View {
 
     /// Plain glyphs like Apple Music: no circles, the play button is just bigger.
     private var buttons: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: narrow ? 16 : 24) {
             glyph("shuffle", "随机播放", size: 12.5, tint: store.shuffling ? Theme.accent : .secondary) { store.toggleShuffle() }
             glyph("backward.fill", "上一首", size: 16, tint: .primary) { store.advance(-1) }
             Button { store.togglePlayback() } label: {

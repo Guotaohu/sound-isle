@@ -26,9 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = "声屿"
         // The title bar takes the colour of the window below it instead of a grey strip.
         window.titlebarAppearsTransparent = true
-        // Not opaque, so the sidebar can show a blur of the desktop behind the window.
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        window.isOpaque = true
+        window.backgroundColor = NSColor(red: 0.075, green: 0.07, blue: 0.065, alpha: 1)
         window.contentViewController = hosting
         window.delegate = self
         window.contentMinSize = NSSize(width: 790, height: 515)

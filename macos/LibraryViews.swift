@@ -11,7 +11,7 @@ enum Layout {
 struct Hairline: View {
     var vertical = false
     var body: some View {
-        Rectangle().fill(Color.white.opacity(0.07))
+        Rectangle().fill(Color.white.opacity(0.06))
             .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
             .ignoresSafeArea()
     }
@@ -25,7 +25,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            ZStack(alignment: .bottom) {
+            ZStack {
                 HStack(spacing: 0) {
                     sidebar
                     Hairline(vertical: true)
@@ -50,9 +50,9 @@ struct RootView: View {
                             .overlay(Color.clear.artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: false).opacity(0.55))
                             .ignoresSafeArea()
                     )
+                    // Floating control bar over the music area (never over the sidebar); it shrinks with the window.
+                    .overlay { AdaptiveTransportBar(store: store) }
                 }
-                // Translucent control bar across the bottom; the library scrolls underneath it.
-                TransportBar(store: store)
             }
             // The library dims while a full-window view slides over it.
             .overlay(Color.black.opacity(store.immersive || store.flowStage ? 0.55 : 0).ignoresSafeArea().allowsHitTesting(false))
@@ -108,7 +108,7 @@ struct RootView: View {
                     if inside && !store.immersiveBar { withAnimation(.easeOut(duration: 0.28)) { store.immersiveBar = true } }
                 }
             if store.immersiveBar {
-                TransportBar(store: store)
+                AdaptiveTransportBar(store: store)
                 .onHover { inside in
                     if !inside { withAnimation(.easeIn(duration: 0.25)) { store.immersiveBar = false } }
                 }
@@ -145,13 +145,10 @@ struct RootView: View {
                 .padding(.top, 6)
         }
         .padding(12)
-        .padding(.bottom, Layout.barClearance - 8)
+        .padding(.bottom, 18)
         .frame(width: 184)
         .frame(maxHeight: .infinity, alignment: .top)
-        // See-through frosted glass that blurs the desktop behind the window, like Apple Music.
-        .background(
-            ZStack { VisualGlass(material: .sidebar, blending: .behindWindow); Color.black.opacity(0.14) }.ignoresSafeArea()
-        )
+        .background(Color(red: 0.105, green: 0.098, blue: 0.092).ignoresSafeArea())
     }
 
     private func selected(_ item: Shelf) -> Bool {
