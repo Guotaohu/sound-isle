@@ -30,14 +30,17 @@ struct RootView: View {
                     sidebar
                     Hairline(vertical: true)
                     VStack(spacing: 0) {
-                        toolbar
+                        toolbar.frame(minWidth: 0)
                         HStack(spacing: 0) {
-                            LibraryBrowser(store: store).frame(maxWidth: .infinity, maxHeight: .infinity)
+                            LibraryBrowser(store: store)
+                                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
                             if store.lyricsPanel {
                                 HStack(spacing: 0) {
                                     Hairline(vertical: true)
                                     LyricsPane(store: store, enlarged: false)
-                                        .frame(minWidth: 260, idealWidth: 320, maxWidth: 360)
+                                        .frame(minWidth: 240, idealWidth: 320, maxWidth: 360)
+                                        .clipped()
                                         .background(Color.black.opacity(0.22).ignoresSafeArea())
                                 }
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -45,14 +48,16 @@ struct RootView: View {
                         }
                         .animation(motionOff ? nil : .easeInOut(duration: 0.28), value: store.lyricsPanel)
                     }
-                    .background(
-                        Color(red: 0.075, green: 0.07, blue: 0.065)
-                            .overlay(Color.clear.artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: false).opacity(0.55))
-                            .ignoresSafeArea()
-                    )
+                    .frame(minWidth: 0, maxWidth: .infinity)
                     // Floating control bar over the music area (never over the sidebar); it shrinks with the window.
                     .overlay { AdaptiveTransportBar(store: store) }
                 }
+                // Dark colours taken from the cover of the song that is playing.
+                .background(
+                    Color(red: 0.06, green: 0.055, blue: 0.05)
+                        .overlay(Color.clear.artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: false))
+                        .ignoresSafeArea()
+                )
             }
             // The library dims while a full-window view slides over it.
             .overlay(Color.black.opacity(store.immersive || store.flowStage ? 0.55 : 0).ignoresSafeArea().allowsHitTesting(false))
@@ -128,7 +133,6 @@ struct RootView: View {
                 Button { store.navigate(item) } label: {
                     HStack {
                         Image(systemName: item.icon).frame(width: 19)
-                            .foregroundColor(Theme.accent)
                         Text(item.label)
                         Spacer()
                     }
@@ -148,7 +152,7 @@ struct RootView: View {
         .padding(.bottom, 18)
         .frame(width: 184)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color(red: 0.105, green: 0.098, blue: 0.092).ignoresSafeArea())
+        .background(Color.black.opacity(0.34).ignoresSafeArea())
     }
 
     private func selected(_ item: Shelf) -> Bool {
@@ -490,7 +494,7 @@ struct LibraryBrowser: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(ProfileBackdrop(image: image))
         .clipShape(RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.06)))
         .shadow(color: .black.opacity(0.25), radius: 24, y: 12)
     }
 }
@@ -524,10 +528,10 @@ private struct ProfileBackdrop: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(white: 0.15), Color(white: 0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            LinearGradient(colors: [Color.black.opacity(0.30), Color.black.opacity(0.42)], startPoint: .topLeading, endPoint: .bottomTrailing)
             if let wash = CoverWash.make(image) {
                 Image(nsImage: wash).resizable().interpolation(.high)
-                    .saturation(1.4).blur(radius: 55).opacity(0.5)
+                    .saturation(1.2).blur(radius: 60).opacity(0.32)
                     .mask(LinearGradient(colors: [.clear, .black.opacity(0.4), .black], startPoint: .leading, endPoint: .trailing))
             }
             Image(nsImage: Grain.image).resizable(resizingMode: .tile).blendMode(.overlay).opacity(0.06)

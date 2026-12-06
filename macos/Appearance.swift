@@ -27,8 +27,8 @@ struct Cover: View {
 }
 
 enum Theme {
-    /// Warm gold accent, matching the dark brown ground (instead of the system blue).
-    static let accent = Color(red: 0.90, green: 0.77, blue: 0.55)
+    /// Restrained accent: soft white. The colour in the window comes from the album cover instead.
+    static let accent = Color(white: 0.94)
     static let ink = Color(red: 0.10, green: 0.09, blue: 0.08)
 }
 
@@ -66,7 +66,7 @@ struct PillButtonStyle: ButtonStyle {
         return Group {
             if prominent {
                 label.foregroundColor(Theme.ink).background(Capsule().fill(Theme.accent))
-                    .shadow(color: Theme.accent.opacity(0.25), radius: 8, y: 3)
+                    .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
             } else {
                 label.foregroundColor(.primary)
                     .background(Capsule().fill(Color.white.opacity(0.08)))
@@ -218,13 +218,13 @@ struct MovingCoverBackdrop: View {
                             .rotationEffect(.degrees((time * 4.5).truncatingRemainder(dividingBy: 360)))
                             .offset(x: CGFloat(cos(time / 9)) * area.size.width * 0.09,
                                     y: CGFloat(sin(time / 11)) * area.size.height * 0.09)
-                            .opacity(animated ? 0.62 : 0.34)
+                            .opacity(animated ? 0.62 : 0.30)
                         Image(nsImage: wash).resizable().interpolation(.high)
                             .frame(width: side * 0.78, height: side * 0.78)
                             .rotationEffect(.degrees(90 - (time * 6.5).truncatingRemainder(dividingBy: 360)))
                             .offset(x: CGFloat(sin(time / 7)) * area.size.width * 0.12,
                                     y: CGFloat(cos(time / 13)) * area.size.height * 0.1)
-                            .opacity(animated ? 0.45 : 0.22)
+                            .opacity(animated ? 0.45 : 0.18)
                     }
                     .frame(width: area.size.width, height: area.size.height)
                     .saturation(1.5)

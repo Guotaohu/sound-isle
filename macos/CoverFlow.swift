@@ -73,54 +73,32 @@ struct CompactDisc: View {
     }
 }
 
-/// A CD jewel case: hinged spine on the left, booklet behind clear plastic, a glossy sheen and bright edges.
-struct JewelCase: View {
+/// An album cover with depth: soft highlight across the top, a fine bright rim, and shading
+/// that darkens it as it turns away from you.
+struct FlowArt: View {
     let image: NSImage?
-    /// Real jewel cases are a little wider than tall (142 × 125 mm).
-    static let aspect: CGFloat = 1.12
+    /// -1 … 1: how far the cover is turned (0 = facing you).
+    var turn: Double = 0
 
     var body: some View {
-        GeometryReader { area in
-            let width = area.size.width
-            let height = area.size.height
-            let spine = width - height
-            let corner = max(2, width * 0.012)
-            ZStack(alignment: .leading) {
-                Color(white: 0.07)
-                Cover(image: image, radius: 0)
-                    .frame(width: height, height: height)
-                    .offset(x: spine)
-                // Spine with its moulded hinge ridges
-                ZStack {
-                    LinearGradient(colors: [Color(white: 0.26), Color(white: 0.07), Color(white: 0.16), Color(white: 0.05)],
-                                   startPoint: .leading, endPoint: .trailing)
-                    HStack(spacing: spine * 0.18) {
-                        Rectangle().fill(Color.white.opacity(0.14)).frame(width: 1)
-                        Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)
-                    }
-                    .padding(.vertical, height * 0.03)
-                }
-                .frame(width: spine)
-                Rectangle().fill(Color.white.opacity(0.3)).frame(width: 1).offset(x: spine)
-                Rectangle().fill(Color.black.opacity(0.5)).frame(width: 2).offset(x: spine + 1)
-                // Clear plastic front: sheen across the top-left, a faint line along the bottom
+        Cover(image: image, radius: 4)
+            .overlay(
                 LinearGradient(stops: [
-                    .init(color: .white.opacity(0.30), location: 0),
-                    .init(color: .white.opacity(0.08), location: 0.32),
-                    .init(color: .clear, location: 0.48),
-                    .init(color: .clear, location: 0.82),
-                    .init(color: .white.opacity(0.07), location: 1),
-                ], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .init(color: .white.opacity(0.16), location: 0),
+                    .init(color: .white.opacity(0.03), location: 0.35),
+                    .init(color: .clear, location: 0.6),
+                ], startPoint: .top, endPoint: .bottom)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
                 .allowsHitTesting(false)
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.12), .white.opacity(0.25)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2)
-            }
-            .frame(width: width, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        }
-        .aspectRatio(JewelCase.aspect, contentMode: .fit)
-        .accessibilityHidden(true)
+            )
+            .overlay(
+                // Turned covers get darker toward their far edge, like real light falling on them.
+                LinearGradient(colors: [.black.opacity(turn < 0 ? 0.55 * abs(turn) : 0), .black.opacity(turn > 0 ? 0.55 * turn : 0)],
+                               startPoint: .leading, endPoint: .trailing)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .allowsHitTesting(false)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
     }
 }
 
@@ -141,8 +119,8 @@ struct CoverFlowStrip: View {
                 let side = CGFloat(offset.signum())
                 let x: CGFloat = offset == 0 ? -discShift
                     : CGFloat(offset) * coverWidth * 0.34 + side * coverWidth * 0.46 + (offset > 0 ? discShift * 1.3 : -discShift)
-                item(album, centre: offset == 0, showDisc: offset == 0 && centreIsPlaying)
-                    .rotation3DEffect(.degrees(Double(side) * -50), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
+                item(album, centre: offset == 0, showDisc: offset == 0 && centreIsPlaying, turn: Double(side))
+                    .rotation3DEffect(.degrees(Double(side) * -55), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.7)
                     .scaleEffect(offset == 0 ? 1 : 0.84)
                     .offset(x: x)
                     .opacity(offset == 0 ? 1 : [0, 0.88, 0.62, 0.38, 0.18][min(abs(offset), 4)])
@@ -160,28 +138,28 @@ struct CoverFlowStrip: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func item(_ album: Album, centre: Bool, showDisc: Bool) -> some View {
+    private func item(_ album: Album, centre: Bool, showDisc: Bool, turn: Double) -> some View {
         let image = store.image(album.artwork)
         return VStack(spacing: 4) {
             ZStack {
                 if centre {
                     CompactDisc(image: image, angle: store.position * 40)
                         .animation(.linear(duration: 0.16), value: store.position)
-                        .frame(width: coverWidth / JewelCase.aspect * 0.95)
+                        .frame(width: coverWidth * 0.94)
                         .offset(x: showDisc ? coverWidth * 0.5 : 0)
                         .opacity(showDisc ? 1 : 0)
                 }
-                JewelCase(image: image)
+                FlowArt(image: image, turn: turn)
                     .frame(width: coverWidth)
-                    .shadow(color: .black.opacity(0.5), radius: 16, y: 10)
+                    .shadow(color: .black.opacity(centre ? 0.6 : 0.45), radius: centre ? 26 : 14, y: centre ? 18 : 10)
             }
             // Reflection on a glossy floor
-            JewelCase(image: image)
+            FlowArt(image: image, turn: turn)
                 .frame(width: coverWidth)
                 .scaleEffect(x: 1, y: -1)
-                .frame(height: coverWidth * 0.28, alignment: .top)
+                .frame(height: coverWidth * 0.4, alignment: .top)
                 .clipped()
-                .mask(LinearGradient(colors: [.white.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom))
+                .mask(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.06), .clear], startPoint: .top, endPoint: .bottom))
                 .allowsHitTesting(false)
         }
     }

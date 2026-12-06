@@ -76,7 +76,8 @@ struct LyricsPane: View {
         GeometryReader { bounds in
             ScrollViewReader { reader in
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: enlarged ? 30 : 21) {
+                    // A plain VStack: every line is laid out up front, so scrolling never stalls on new rows.
+                    VStack(alignment: .leading, spacing: enlarged ? 30 : 21) {
                         ForEach(lyrics.lines.indices, id: \.self) { i in
                             let line = lyrics.lines[i]
                             if !line.text.isEmpty {
@@ -91,9 +92,9 @@ struct LyricsPane: View {
                                         .lineSpacing(enlarged ? 8 : 7)
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .scaleEffect(active ? (enlarged ? 1.04 : 1.07) : 1, anchor: .leading)
+                                        .scaleEffect(active && enlarged ? 1.03 : 1, anchor: .leading)
                                         .shadow(color: active ? .white.opacity(enlarged ? 0.18 : 0.12) : .clear, radius: 12)
-                                        .animation(motionOff ? nil : .easeInOut(duration: 0.55), value: active)
+                                        .animation(motionOff ? nil : .easeInOut(duration: 0.6), value: active)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -157,7 +158,8 @@ struct LyricsPane: View {
 
     private func scroll(_ reader: ScrollViewProxy, animate: Bool = true) {
         let index = store.activeLine ?? 0
-        withAnimation(animate && motionReady && !motionOff ? .timingCurve(0.3, 0.0, 0.2, 1, duration: 0.75) : nil) {
+        // Critically damped spring: glides to the new line and settles without overshooting.
+        withAnimation(animate && motionReady && !motionOff ? .spring(response: 0.7, dampingFraction: 1) : nil) {
             reader.scrollTo(index, anchor: UnitPoint(x: 0, y: 0.37))
         }
     }
