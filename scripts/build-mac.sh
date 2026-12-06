@@ -75,7 +75,7 @@ done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$ICONSET"
 
-xcrun swiftc -swift-version 5 -O -whole-module-optimization -target arm64-apple-macos12.0 \
+xcrun swiftc -parse-as-library -swift-version 5 -O -whole-module-optimization -target arm64-apple-macos12.0 \
   -D SPARKLE_UPDATES -F "$APP/Contents/Frameworks" -framework Sparkle \
   -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
   "$root"/macos/*.swift -o "$APP/Contents/MacOS/SoundIsle"

@@ -116,8 +116,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-let application = NSApplication.shared
-let appDelegate = AppDelegate()
-application.delegate = appDelegate
-application.setActivationPolicy(.regular)
-application.run()
+@main
+enum SoundIsleLaunch {
+    @MainActor static func main() {
+        let application = NSApplication.shared
+        let appDelegate = AppDelegate()
+        application.delegate = appDelegate
+        application.setActivationPolicy(.regular)
+        withExtendedLifetime(appDelegate) { application.run() }
+    }
+}

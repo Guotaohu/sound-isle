@@ -105,35 +105,42 @@ struct MovingCoverBackdrop: View {
     var animated = true
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motionOff || !animated)) { tick in
-            GeometryReader { layout in
-                let time = (motionOff || !animated) ? 0 : tick.date.timeIntervalSinceReferenceDate
-                let light = scheme == .light
-                let hue = shades[0].color(light: light, ground: true)
-                ZStack {
-                    hue
-                    Canvas { context, size in
-                        let origins = [CGPoint(x: 0.15, y: 0.28), CGPoint(x: 0.82, y: 0.33), CGPoint(x: 0.49, y: 0.98)]
-                        let bounds = Path(CGRect(origin: .zero, size: size))
-                        for (i, shade) in shades.enumerated() {
-                            let phase = time / (3.4 + Double(i) * 0.65) + Double(i) * 2.1
-                            let center = CGPoint(x: (origins[i].x + sin(phase) * 0.16) * size.width,
-                                                 y: (origins[i].y + cos(phase + 0.6) * 0.19) * size.height)
-                            let color = shade.color(light: light)
-                            context.fill(bounds, with: .radialGradient(
-                                Gradient(stops: [.init(color: color.opacity(0.92), location: 0),
-                                    .init(color: color.opacity(0.63), location: 0.34),
-                                    .init(color: color.opacity(0), location: 1)]),
-                                center: center, startRadius: 8, endRadius: max(size.width, size.height) * 0.64))
-                        }
-                    }
-                    LinearGradient(colors: [.clear, hue.opacity(light ? 0.25 : 0.38)], startPoint: .leading, endPoint: .trailing)
-                }
-                .frame(width: layout.size.width, height: layout.size.height)
-            }
+        TimelineView(.animation(minimumInterval: 0.04, paused: motionOff || !animated)) { tick in
+            scene(at: tick.date)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func scene(at date: Date) -> some View {
+        let light = scheme == .light
+        let ground = shades[0].color(light: light, ground: true)
+        let time: Double = (motionOff || !animated) ? 0 : date.timeIntervalSinceReferenceDate
+        return ZStack {
+            ground
+            Canvas { context, size in paint(context, size: size, time: time, light: light) }
+            LinearGradient(colors: [.clear, ground.opacity(light ? 0.25 : 0.38)], startPoint: .leading, endPoint: .trailing)
+        }
+    }
+
+    private func paint(_ context: GraphicsContext, size: CGSize, time: Double, light: Bool) {
+        let origins = [CGPoint(x: 0.15, y: 0.28), CGPoint(x: 0.82, y: 0.33), CGPoint(x: 0.49, y: 0.98)]
+        let bounds = Path(CGRect(origin: .zero, size: size))
+        let radius = max(size.width, size.height) * 0.64
+        for (index, shade) in shades.enumerated() {
+            let phase: Double = time / (3.4 + Double(index) * 0.65) + Double(index) * 2.1
+            let x = origins[index].x + CGFloat(sin(phase)) * 0.16
+            let y = origins[index].y + CGFloat(cos(phase + 0.6)) * 0.19
+            let center = CGPoint(x: x * size.width, y: y * size.height)
+            let color = shade.color(light: light)
+            let gradient = Gradient(stops: [
+                Gradient.Stop(color: color.opacity(0.92), location: 0),
+                Gradient.Stop(color: color.opacity(0.63), location: 0.34),
+                Gradient.Stop(color: color.opacity(0), location: 1),
+            ])
+            let fill = GraphicsContext.Shading.radialGradient(gradient, center: center, startRadius: 8, endRadius: radius)
+            context.fill(bounds, with: fill)
+        }
     }
 }
 
