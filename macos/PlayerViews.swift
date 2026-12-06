@@ -37,11 +37,15 @@ struct TransportBar: View {
                 Slider(value: $store.volume, in: 0...1).frame(width: 62).accessibilityLabel("音量")
             }.frame(minWidth: 172, maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 16).frame(height: 72)
-        .glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: .black.opacity(0.30), radius: 22, y: 8)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 18).frame(height: 76)
+        .background(
+            ZStack {
+                VisualGlass(material: .hudWindow)
+                Color.black.opacity(0.42)
+            }
+            .ignoresSafeArea()
+        )
+        .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
     }
 
     private var nowPlaying: some View {

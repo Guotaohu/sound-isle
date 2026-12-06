@@ -47,7 +47,13 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var problem: AppProblem?
     @Published var shelf: Shelf = .home
     @Published var query: String = ""
-    @Published var immersive: Bool = false
+    @Published var immersive: Bool = false {
+        didSet { if immersive { flowStage = false } }
+    }
+    /// Full-window cover flow.
+    @Published var flowStage = false
+    /// Album selected in the cover flow (shared by the inline flow and the full-window stage).
+    @Published var flowIndex = 0
     @Published var lyricsPanel: Bool = true
     @Published var lyricsDialog: Bool = false
     @Published var queueDialog: Bool = false
@@ -117,6 +123,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func navigate(_ destination: Shelf) {
         immersive = false
+        flowStage = false
         query = ""
         shelf = destination
     }
@@ -216,6 +223,60 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func favorite(_ id: UUID) { change(id) { $0.favorite.toggle() } }
+
+    // MARK: Cover flow
+
+    var flowVisible: Bool { flowStage || (!immersive && shelf == .albums && coverFlow && query.isEmpty && !albums.isEmpty) }
+    var flowAlbum: Album? { albums.isEmpty ? nil : albums[min(max(flowIndex, 0), albums.count - 1)] }
+
+    func moveFlow(_ step: Int) {
+        guard !albums.isEmpty else { return }
+        flowIndex = min(max(flowIndex + step, 0), albums.count - 1)
+    }
+
+    func playAlbum(_ album: Album, from id: UUID? = nil) {
+        guard let first = id ?? album.tracks.first?.id else { return }
+        if currentID == first, playing || loadingAudio { return }
+        play(first, in: album.tracks)
+    }
+
+    /// Point the cover flow at the album that is playing, if any.
+    func focusFlowOnCurrent() {
+        if let album = currentAlbum, let index = albums.firstIndex(where: { $0.id == album.id }) { flowIndex = index }
+    }
+
+    // MARK: Keyboard
+
+    /// Space play/pause · ←/→ seek 5 s (or move the cover flow) · ⌘←/⌘→ previous/next
+    /// ⌘↑/⌘↓ volume · Return plays the album in the cover flow · Esc closes full-window views.
+    func handleKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad, .capsLock])
+        let plain = flags.isEmpty
+        let command = flags == .command
+        switch event.keyCode {
+        case 49 where plain:
+            togglePlayback()
+        case 123 where command:
+            advance(-1)
+        case 124 where command:
+            advance(1)
+        case 123 where plain:
+            if flowVisible { moveFlow(-1) } else if current != nil { seek(position - 5) } else { return false }
+        case 124 where plain:
+            if flowVisible { moveFlow(1) } else if current != nil { seek(position + 5) } else { return false }
+        case 126 where command:
+            volume = min(1, volume + 0.06)
+        case 125 where command:
+            volume = max(0, volume - 0.06)
+        case 36 where plain && flowVisible, 76 where plain && flowVisible:
+            if let album = flowAlbum { playAlbum(album) }
+        case 53 where plain:
+            if immersive { immersive = false } else if flowStage { flowStage = false } else { return false }
+        default:
+            return false
+        }
+        return true
+    }
 
     /// Songs imported before 2.0.2 may show "????" instead of Chinese names. Read their tags again.
     private func repairGarbledNames() {

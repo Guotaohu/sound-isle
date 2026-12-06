@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store = PlayerStore()
     private var window: NSWindow!
     private var nowPlayingTitle: AnyCancellable?
+    private var keyMonitor: Any?
 
     #if SPARKLE_UPDATES
     private var updater: SPUStandardUpdaterController?
@@ -18,9 +19,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         let hosting = NSHostingController(rootView: RootView(store: store))
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "声屿"
+        // The title bar takes the colour of the window below it instead of a grey strip.
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = NSColor(red: 0.075, green: 0.07, blue: 0.065, alpha: 1)
         window.contentViewController = hosting
         window.delegate = self
         window.contentMinSize = NSSize(width: 790, height: 515)
@@ -49,6 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         #endif
         installMenus()
+        // Keyboard: handled here so it works wherever the focus is, except while typing in a text field.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            if let editor = self.window.firstResponder as? NSTextView, editor.isEditable { return event }
+            return self.store.handleKey(event) ? nil : event
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

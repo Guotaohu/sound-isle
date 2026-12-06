@@ -123,7 +123,7 @@ struct LyricsPane: View {
                         }
                         .buttonStyle(.plain)
                         // Stay above the control bar when it slides up in immersive mode.
-                        .padding(.bottom, enlarged && store.immersiveBar ? Layout.barClearance + 4 : 22)
+                        .padding(.bottom, enlarged ? (store.immersiveBar ? Layout.barClearance + 4 : 22) : Layout.barClearance)
                         .animation(.easeOut(duration: 0.3), value: store.immersiveBar)
                         .transition(.opacity)
                     }
@@ -236,51 +236,72 @@ private struct ScrollObserver: NSViewRepresentable {
 
 struct ImmersiveLyrics: View {
     @ObservedObject var store: PlayerStore
+
     var body: some View {
+        let hasLyrics = store.currentLyrics != nil
         VStack(spacing: 2) {
             HStack {
-                Button { store.immersive = false } label: { Label("返回音乐库", systemImage: "chevron.left") }
-                Spacer()
-                Text("沉浸歌词").font(.headline)
+                Button { store.immersive = false } label: { Label("返回", systemImage: "chevron.down") }
+                    .buttonStyle(PillButtonStyle()).help("收起（Esc）")
                 Spacer()
                 Button { NSApp.keyWindow?.toggleFullScreen(nil) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                    .help("全屏").accessibilityLabel("全屏")
+                    .buttonStyle(PillButtonStyle()).help("全屏").accessibilityLabel("全屏")
             }
-            .buttonStyle(.borderless)
-            .padding(.horizontal, 22)
-            .frame(height: 50)
+            .padding(.horizontal, 24)
+            .frame(height: 54)
 
             GeometryReader { bounds in
-                HStack(spacing: 38) {
-                    VStack(spacing: 16) {
-                        Button { store.immersive = false } label: {
-                            Cover(image: store.image(store.current.flatMap { store.artwork(for: $0) }), radius: 21)
-                                .frame(width: min(460, bounds.size.width * 0.32, bounds.size.height * 0.68))
-                                .shadow(color: .black.opacity(0.35), radius: 30, y: 14)
-                        }
-                        .buttonStyle(.plain)
-                        .help("收起沉浸歌词")
-                        .accessibilityLabel("收起沉浸歌词")
-                        if let song = store.current {
-                            Text(song.title).font(.system(size: 31, weight: .bold)).lineLimit(2)
-                            HStack(spacing: 7) {
-                                Button(song.artist) { store.navigate(.artist(song.artistID)) }
-                                Text("·")
-                                Button(song.album) { store.navigate(.album(song.albumID)) }
-                            }.foregroundStyle(.secondary).buttonStyle(.plain)
+                if hasLyrics {
+                    HStack(spacing: 38) {
+                        record(width: min(460, bounds.size.width * 0.32, bounds.size.height * 0.68))
+                            .frame(maxWidth: .infinity)
+                        LyricsPane(store: store, enlarged: true)
+                            .frame(width: min(760, max(240, bounds.size.width * 0.54)))
+                    }
+                    .padding(.horizontal, bounds.size.width < 850 ? 18 : 32)
+                    .padding(.bottom, 12)
+                } else {
+                    // No lyrics: the cover sits in the middle on its own.
+                    VStack(spacing: 22) {
+                        record(width: min(500, bounds.size.width * 0.5, bounds.size.height * 0.62))
+                        if store.current != nil {
+                            HStack(spacing: 10) {
+                                Button { store.lyricsDialog = true } label: { Label("联网搜索歌词", systemImage: "globe") }
+                                    .buttonStyle(PillButtonStyle())
+                                Button { store.attachLyrics() } label: { Label("导入歌词", systemImage: "doc.badge.plus") }
+                                    .buttonStyle(PillButtonStyle())
+                            }
                         }
                     }
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
-
-                    LyricsPane(store: store, enlarged: true)
-                        .frame(width: min(760, max(240, bounds.size.width * 0.54)))
+                    .frame(width: bounds.size.width, height: bounds.size.height)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, bounds.size.width < 850 ? 18 : 32)
-                .padding(.bottom, 12)
             }
         }
         .foregroundColor(.white)
         .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store)
+        .animation(.easeInOut(duration: 0.35), value: hasLyrics)
+    }
+
+    private func record(width: CGFloat) -> some View {
+        VStack(spacing: 16) {
+            Button { store.immersive = false } label: {
+                Cover(image: store.image(store.current.flatMap { store.artwork(for: $0) }), radius: 21)
+                    .frame(width: width)
+                    .shadow(color: .black.opacity(0.4), radius: 30, y: 14)
+            }
+            .buttonStyle(.plain)
+            .help("收起沉浸歌词")
+            .accessibilityLabel("收起沉浸歌词")
+            if let song = store.current {
+                Text(song.title).font(.system(size: 31, weight: .bold)).lineLimit(2)
+                HStack(spacing: 7) {
+                    Button(song.artist) { store.navigate(.artist(song.artistID)) }
+                    Text("·")
+                    Button(song.album) { store.navigate(.album(song.albumID)) }
+                }.foregroundStyle(.secondary).buttonStyle(.plain)
+            }
+        }
+        .multilineTextAlignment(.center)
     }
 }

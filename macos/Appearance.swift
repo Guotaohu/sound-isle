@@ -66,7 +66,9 @@ struct PillButtonStyle: ButtonStyle {
                 label.foregroundColor(Theme.ink).background(Capsule().fill(Theme.accent))
                     .shadow(color: Theme.accent.opacity(0.25), radius: 8, y: 3)
             } else {
-                label.foregroundColor(.primary).glass(Capsule(), interactive: true)
+                label.foregroundColor(.primary)
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.09)))
             }
         }
         .opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.45)
@@ -142,8 +144,8 @@ struct CoverShade {
             return Color(hue: hue, saturation: ground ? 0.06 + saturation * 0.1 : 0.12 + saturation * 0.28,
                          brightness: ground ? 0.97 : 0.83 + brightness * 0.12)
         }
-        return Color(hue: hue, saturation: ground ? 0.11 + saturation * 0.26 : 0.24 + saturation * 0.52,
-                     brightness: ground ? 0.16 : 0.30 + brightness * 0.22)
+        return Color(hue: hue, saturation: ground ? 0.10 + saturation * 0.22 : 0.22 + saturation * 0.45,
+                     brightness: ground ? 0.11 : 0.22 + brightness * 0.16)
     }
 }
 
@@ -267,7 +269,7 @@ struct ArtworkPalette: ViewModifier {
     @State private var wash: NSImage?
 
     func body(content: Content) -> some View {
-        content.background(MovingCoverBackdrop(shades: shades, wash: wash, animated: animated))
+        content.background(MovingCoverBackdrop(shades: shades, wash: wash, animated: animated).ignoresSafeArea())
             .onAppear(perform: refresh)
             .onChange(of: cover) { _ in refresh() }
     }

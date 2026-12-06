@@ -7,6 +7,16 @@ enum Layout {
     static let barClearance: CGFloat = 96
 }
 
+/// One-pixel separator line.
+struct Hairline: View {
+    var vertical = false
+    var body: some View {
+        Rectangle().fill(Color.white.opacity(0.07))
+            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+            .ignoresSafeArea()
+    }
+}
+
 struct RootView: View {
     @ObservedObject var store: PlayerStore
     @Environment(\.colorScheme) var colors
@@ -16,51 +26,65 @@ struct RootView: View {
     var body: some View {
         ZStack {
             ZStack(alignment: .bottom) {
-                HStack(spacing: 10) {
+                HStack(spacing: 0) {
                     sidebar
+                    Hairline(vertical: true)
                     VStack(spacing: 0) {
                         toolbar
-                        HStack(spacing: 10) {
+                        HStack(spacing: 0) {
                             LibraryBrowser(store: store).frame(maxWidth: .infinity, maxHeight: .infinity)
                             if store.lyricsPanel {
-                                LyricsPane(store: store, enlarged: false)
-                                    .frame(minWidth: 260, idealWidth: 320, maxWidth: 360)
-                                    .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                                    .padding(.bottom, Layout.barClearance)
-                                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                                HStack(spacing: 0) {
+                                    Hairline(vertical: true)
+                                    LyricsPane(store: store, enlarged: false)
+                                        .frame(minWidth: 260, idealWidth: 320, maxWidth: 360)
+                                        .background(Color.black.opacity(0.22).ignoresSafeArea())
+                                }
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
                             }
                         }
                         .animation(motionOff ? nil : .easeInOut(duration: 0.28), value: store.lyricsPanel)
                     }
                 }
-                .padding([.leading, .trailing, .top], 10)
-                .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: false)
-                // Floating glass control bar; the music library scrolls underneath it.
+                // Translucent control bar across the bottom; the library scrolls underneath it.
                 TransportBar(store: store)
             }
-            // The library steps back a little while immersive lyrics cover it.
-            .scaleEffect(store.immersive ? 0.955 : 1)
-            .opacity(store.immersive ? 0.35 : 1)
-            .allowsHitTesting(!store.immersive)
-            .accessibilityHidden(store.immersive)
+            .background(
+                Color(red: 0.075, green: 0.07, blue: 0.065)
+                    .overlay(Color.clear.artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: false).opacity(0.55))
+                    .ignoresSafeArea()
+            )
+            // The library steps back a little while a full-window view covers it.
+            .scaleEffect(store.immersive || store.flowStage ? 0.955 : 1)
+            .opacity(store.immersive || store.flowStage ? 0.35 : 1)
+            .allowsHitTesting(!store.immersive && !store.flowStage)
+            .accessibilityHidden(store.immersive || store.flowStage)
 
-            if store.immersive {
-                ImmersiveLyrics(store: store)
-                    .overlay(alignment: .bottom) { immersiveBar }
-                    .tint(Theme.accent)
-                    .shadow(color: .black.opacity(0.45), radius: 30, y: -6)
+            if store.flowStage {
+                AlbumFlowStage(store: store)
+                    .overlay(alignment: .bottom) { revealBar }
                     .transition(.move(edge: .bottom))
                     .zIndex(1)
             }
+            if store.immersive {
+                ImmersiveLyrics(store: store)
+                    .overlay(alignment: .bottom) { revealBar }
+                    .transition(.move(edge: .bottom))
+                    .zIndex(2)
+            }
         }
         .animation(motionOff ? .easeInOut(duration: 0.18) : .spring(response: 0.58, dampingFraction: 0.9), value: store.immersive)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .animation(motionOff ? .easeInOut(duration: 0.18) : .spring(response: 0.58, dampingFraction: 0.9), value: store.flowStage)
+        .background(Color(red: 0.075, green: 0.07, blue: 0.065).ignoresSafeArea())
         .tint(Theme.accent)
         .accentColor(Theme.accent)
         .frame(minWidth: 790, minHeight: 515)
         .preferredColorScheme(.dark)
-        .onExitCommand { if store.immersive { store.immersive = false } }
+        .onExitCommand {
+            if store.immersive { store.immersive = false } else if store.flowStage { store.flowStage = false }
+        }
         .onChange(of: store.immersive) { _ in store.immersiveBar = false }
+        .onChange(of: store.flowStage) { _ in store.immersiveBar = false }
         .onDrop(of: [UTType.fileURL], isTargeted: $dropping, perform: importDrop)
         .overlay {
             if dropping {
@@ -76,8 +100,8 @@ struct RootView: View {
         .sheet(item: $store.inspected) { TrackDetails(store: store, initial: $0) }
     }
 
-    /// In immersive mode the control bar stays hidden. Moving the mouse to the bottom edge slides it up.
-    private var immersiveBar: some View {
+    /// Full-window views hide the control bar. Moving the mouse to the bottom edge slides it up.
+    private var revealBar: some View {
         ZStack(alignment: .bottom) {
             Color.clear
                 .frame(height: 30)
@@ -96,22 +120,23 @@ struct RootView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                Image(systemName: "waveform").font(.title2).foregroundStyle(Color.accentColor)
+                Image(systemName: "waveform").font(.title2).foregroundStyle(Theme.accent)
                 Text("声屿").font(.system(size: 23, weight: .semibold))
             }
-            .padding(.horizontal, 12).padding(.bottom, 24)
+            .padding(.horizontal, 12).padding(.bottom, 22)
             ForEach([Shelf.home, .songs, .albums, .artists, .favorites], id: \.self) { item in
                 Button { store.navigate(item) } label: {
                     HStack {
                         Image(systemName: item.icon).frame(width: 19)
+                            .foregroundColor(selected(item) ? Theme.accent : nil)
                         Text(item.label)
                         Spacer()
                     }
                     .foregroundStyle(selected(item) ? .primary : .secondary)
-                    .padding(.horizontal, 10).frame(height: 37)
-                    .background(selected(item) ? Color.white.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.horizontal, 10).frame(height: 36)
+                    .background(selected(item) ? Color.white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
@@ -121,10 +146,14 @@ struct RootView: View {
                 .buttonStyle(PillButtonStyle())
                 .padding(.top, 6)
         }
-        .padding(12).padding(.top, 8).frame(width: 178)
+        .padding(12)
+        .padding(.bottom, Layout.barClearance - 8)
+        .frame(width: 184)
         .frame(maxHeight: .infinity, alignment: .top)
-        .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .padding(.bottom, Layout.barClearance)
+        // Dark frosted glass that runs up under the transparent title bar.
+        .background(
+            ZStack { VisualGlass(material: .sidebar); Color.black.opacity(0.38) }.ignoresSafeArea()
+        )
     }
 
     private func selected(_ item: Shelf) -> Bool {
@@ -148,14 +177,15 @@ struct RootView: View {
                         .buttonStyle(.plain).help("清除搜索")
                 }
             }
-            .padding(.horizontal, 12).frame(height: 32)
+            .padding(.horizontal, 12).frame(height: 30)
             .frame(minWidth: 150, idealWidth: 230, maxWidth: 270)
-            .glass(Capsule())
+            .background(Capsule().fill(Color.white.opacity(0.07)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.08)))
             Button { store.chooseMusic() } label: { Label("导入音乐", systemImage: "plus") }
                 .buttonStyle(PillButtonStyle(prominent: true))
                 .keyboardShortcut("o")
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 20)
         .frame(height: 50)
     }
 
@@ -206,8 +236,6 @@ struct LibraryBrowser: View {
                 .onAppear { contentWidth = area.size.width }
                 .onChange(of: area.size.width) { contentWidth = $0 }
         })
-        .background(Color.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .sheet(item: $wiki) { WikiLookup(store: store, selection: $0) }
     }
 
@@ -279,7 +307,7 @@ struct LibraryBrowser: View {
                     Button("导入文件夹") { store.chooseMusic(folders: true) }.buttonStyle(PillButtonStyle())
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(25)
-                .glass(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
@@ -553,76 +581,6 @@ private struct SongRow: View {
             .strokeBorder(Color.white.opacity(selected ? 0.07 : 0), lineWidth: 1))
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
-    }
-}
-
-struct AlbumFlow: View {
-    @ObservedObject var store: PlayerStore
-    let albums: [Album]
-    @Environment(\.accessibilityReduceMotion) var motionOff
-    @State private var chosen = 0
-
-    private var index: Int { min(chosen, albums.count - 1) }
-
-    var body: some View {
-        if albums.indices.contains(index) {
-            VStack(spacing: 12) {
-                GeometryReader { area in
-                    let width = min(area.size.width * 0.49, 255)
-                    ZStack {
-                        ForEach(albums.indices.filter { abs($0 - index) <= 3 }, id: \.self) { position in
-                            let offset = position - index
-                            let album = albums[position]
-                            Button {
-                                if offset == 0 { store.navigate(.album(album.id)) }
-                                else { select(position) }
-                            } label: {
-                                Cover(image: store.image(album.artwork), radius: 11)
-                                    .frame(width: width).shadow(color: .black.opacity(0.22), radius: 11, y: 7)
-                            }
-                            .buttonStyle(.plain)
-                            .rotation3DEffect(.degrees(Double(offset.signum()) * -40), axis: (x: 0, y: 1, z: 0))
-                            .scaleEffect(offset == 0 ? 1 : 0.82)
-                            .offset(x: CGFloat(offset) * width * 0.44 + CGFloat(offset.signum()) * width * 0.13)
-                            .opacity(offset == 0 ? 1 : abs(offset) == 1 ? 0.85 : 0.44)
-                            .zIndex(Double(4 - abs(offset)))
-                            .accessibilityLabel(album.name)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 24).onEnded {
-                        if abs($0.translation.width) > abs($0.translation.height) {
-                            select(index + ($0.translation.width < 0 ? 1 : -1))
-                        }
-                    })
-                }
-                .frame(height: 305)
-
-                HStack {
-                    Button { select(index - 1) } label: { Image(systemName: "chevron.left") }.disabled(index == 0)
-                    Spacer()
-                    VStack(spacing: 5) {
-                        Text(albums[index].name).font(.title2).lineLimit(1)
-                        Text(albums[index].artist + "  ·  \(index + 1) / \(albums.count)").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button { select(index + 1) } label: { Image(systemName: "chevron.right") }.disabled(index + 1 == albums.count)
-                }.padding(.horizontal, 21).padding(.bottom, 15)
-            }
-            .artworkPalette(albums[index].artwork, store: store, animated: false)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .focusable()
-            .onMoveCommand { direction in
-                if direction == .left { select(index - 1) }
-                else if direction == .right { select(index + 1) }
-            }
-        }
-    }
-
-    private func select(_ position: Int) {
-        guard albums.indices.contains(position) else { return }
-        withAnimation(motionOff ? nil : .spring(response: 0.34, dampingFraction: 0.83)) { chosen = position }
     }
 }
 
