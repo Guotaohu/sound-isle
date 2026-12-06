@@ -462,32 +462,43 @@ struct LibraryBrowser: View {
         let open = openProfiles.contains(key)
         let intro = store.profiles[key]?.extract.replacingOccurrences(of: "\n", with: " ")
         let summary = intro ?? info.filter { !$0.1.isEmpty }.map(\.1).joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 12) {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) {
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) {
                     if open { openProfiles.remove(key) } else { openProfiles.insert(key) }
                 }
             } label: {
                 HStack(spacing: 12) {
                     Text(kind + "资料").font(.system(size: 14, weight: .semibold))
+                    // The one-line summary is only needed while the details are folded away.
                     Text(summary).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                        .opacity(open ? 0 : 1)
                     Spacer(minLength: 8)
                     Text(open ? "收起" : "展开").font(.system(size: 12)).foregroundStyle(.secondary)
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(open ? 180 : 0))
                 }
-                .padding(.horizontal, 16)
-                .frame(height: 46)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.045)))
+                .padding(.horizontal, 18)
+                .frame(height: 48)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if open {
                 profileCardBody(key: key, query: query, title: title, subtitle: subtitle, kind: kind, picture: picture, info: info)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.opacity)
             }
         }
+        // The same block grows in place: its background, rim and corners belong to the whole thing.
+        .background(
+            ZStack {
+                shape.fill(Color.white.opacity(0.045))
+                if open { ProfileBackdrop(image: store.image(picture)).transition(.opacity) }
+            }
+        )
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(open ? 0.07 : 0.03)))
     }
 
     /// Two-column profile: the encyclopedia text on the left, picture and facts on the right.
@@ -560,12 +571,10 @@ struct LibraryBrowser: View {
                 VStack(alignment: .leading, spacing: 22) { side; main }
             }
         }
-        .padding(wide ? 32 : 20)
+        .padding(.horizontal, wide ? 32 : 20)
+        .padding(.top, 8)
+        .padding(.bottom, wide ? 30 : 20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ProfileBackdrop(image: image))
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.06)))
-        .shadow(color: .black.opacity(0.25), radius: 24, y: 12)
     }
 }
 

@@ -88,6 +88,8 @@ struct LyricsPane: View {
             .font(.system(size: lyricSize, weight: enlarged ? .bold : .semibold))
             .lineSpacing(enlarged ? 8 : 7)
             .multilineTextAlignment(.leading)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -100,6 +102,8 @@ struct LyricsPane: View {
         .padding(.horizontal, enlarged ? 25 : 22)
         .padding(.top, height * 0.37)
         .padding(.bottom, height * 0.6)
+        // Full natural height: long lines wrap onto a second line instead of ending in "…".
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func lineAnimation(_ index: Int) -> Animation? {
