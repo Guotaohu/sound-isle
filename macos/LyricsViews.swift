@@ -8,7 +8,7 @@ struct LyricsPane: View {
     @State private var motionReady = false
     @State private var timing = false
 
-    private var lyricSize: CGFloat { enlarged ? 34 : 16.5 }
+    private var lyricSize: CGFloat { enlarged ? 34 : 20 }
     private func lineColor(_ index: Int) -> Color {
         guard let active = store.activeLine else { return .white.opacity(enlarged ? 0.42 : 0.5) }
         if index == active { return .white }
@@ -76,7 +76,7 @@ struct LyricsPane: View {
         GeometryReader { bounds in
             ScrollViewReader { reader in
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: enlarged ? 30 : 19) {
+                    LazyVStack(alignment: .leading, spacing: enlarged ? 30 : 21) {
                         ForEach(lyrics.lines.indices, id: \.self) { i in
                             let line = lyrics.lines[i]
                             if !line.text.isEmpty {
@@ -86,10 +86,10 @@ struct LyricsPane: View {
                                     store.seek(max(0, line.time + lyrics.adjustment))
                                 } label: {
                                     Text(line.text)
-                                        .font(.system(size: active && !enlarged ? 18 : lyricSize,
+                                        .font(.system(size: active && !enlarged ? 22 : lyricSize,
                                                       weight: enlarged || active ? .bold : .semibold))
                                         .foregroundColor(lineColor(i))
-                                        .lineSpacing(enlarged ? 8 : 6)
+                                        .lineSpacing(enlarged ? 8 : 7)
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .scaleEffect(enlarged && active ? 1.04 : 1, anchor: .leading)

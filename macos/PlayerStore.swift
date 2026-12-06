@@ -92,6 +92,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
            let known = try? JSONDecoder().decode([String: WikiProfile].self, from: raw) { profiles = known }
         artistPhotos = UserDefaults.standard.dictionary(forKey: "artistPhotos") as? [String: String] ?? [:]
         reindex()
+        repairGarbledNames()
         if let value = UserDefaults.standard.string(forKey: "currentTrack"), let id = UUID(uuidString: value), byID[id] != nil {
             currentID = id
         } else { currentID = tracks.first?.id }
@@ -215,6 +216,29 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func favorite(_ id: UUID) { change(id) { $0.favorite.toggle() } }
+
+    /// Songs imported before 2.0.2 may show "????" instead of Chinese names. Read their tags again.
+    private func repairGarbledNames() {
+        let broken = tracks.filter {
+            Media.looksBroken($0.title) || Media.looksBroken($0.artist) || Media.looksBroken($0.album) || Media.looksBroken($0.albumArtist)
+        }
+        guard !broken.isEmpty, safeToWrite else { return }
+        Task { [weak self] in
+            for song in broken where FileManager.default.fileExists(atPath: song.path) {
+                let tags = await Task.detached(priority: .utility) { await Media.reread(song.url) }.value
+                guard let self else { return }
+                self.change(song.id) { track in
+                    let filename = track.url.deletingPathExtension().lastPathComponent
+                    if Media.looksBroken(track.title) { track.title = tags["title"] ?? filename }
+                    if Media.looksBroken(track.artist) { track.artist = tags["artist"] ?? "未知歌手" }
+                    if Media.looksBroken(track.album) { track.album = tags["album"] ?? "未标注专辑" }
+                    if Media.looksBroken(track.albumArtist) {
+                        track.albumArtist = tags["album_artist"] ?? tags["albumartist"] ?? track.artist
+                    }
+                }
+            }
+        }
+    }
 
     private func change(_ id: UUID, _ edit: (inout Track) -> Void) {
         guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }

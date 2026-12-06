@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreServices
 
 enum LibraryDisk {
     static let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -85,27 +86,89 @@ enum Media {
         } catch { return nil }
     }
 
-    static func inspect(_ url: URL) async -> Track {
-        let asset = AVURLAsset(url: url)
-        let metadata = (try? await asset.load(.commonMetadata)) ?? []
-        func item(_ identifier: AVMetadataIdentifier) -> AVMetadataItem? {
-            AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier).first
-        }
-        var values: [String: String] = [:]
-        for (key, identifier) in [("title", AVMetadataIdentifier.commonIdentifierTitle),
-            ("artist", .commonIdentifierArtist), ("album", .commonIdentifierAlbumName)] {
-            if let value = try? await item(identifier)?.load(.stringValue) { values[key] = value }
-        }
-        let probed = executable("ffprobe").flatMap {
+    // MARK: Song text (title, artist, album)
+
+    /// True when a tag was mangled by a wrong text encoding, e.g. "????????" or U+FFFD marks.
+    static func looksBroken(_ value: String) -> Bool {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty || text.contains("\u{FFFD}") { return true }
+        let questions = text.filter { $0 == "?" }.count
+        return questions >= 2 && questions * 2 >= text.count
+    }
+
+    /// Chinese tags saved in GBK but read as Latin-1 look like "Ô­À´ÄãÊ²Ã´". Turn them back into Chinese.
+    static func repairMojibake(_ value: String) -> String? {
+        let scalars = value.unicodeScalars
+        guard scalars.allSatisfy({ $0.value < 0x100 }), scalars.filter({ $0.value >= 0x80 }).count >= 2,
+              let bytes = value.data(using: .isoLatin1) else { return nil }
+        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        guard let decoded = String(data: bytes, encoding: gb18030),
+              decoded.range(of: "\\p{Han}", options: .regularExpression) != nil else { return nil }
+        return decoded
+    }
+
+    /// A usable tag value, or nil when it is empty or broken.
+    static func cleanTag(_ value: String?) -> String? {
+        guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        if let repaired = repairMojibake(text) { return repaired }
+        return looksBroken(text) ? nil : text
+    }
+
+    /// What Finder shows under "More Info" (Spotlight). Finder decodes many WAV tags correctly.
+    static func spotlightTags(_ url: URL) -> [String: String] {
+        guard let item = MDItemCreateWithURL(nil, url as CFURL) else { return [:] }
+        var tags: [String: String] = [:]
+        if let title = MDItemCopyAttribute(item, kMDItemTitle) as? String { tags["title"] = title }
+        if let authors = MDItemCopyAttribute(item, kMDItemAuthors) as? [String], let first = authors.first { tags["artist"] = first }
+        if let album = MDItemCopyAttribute(item, kMDItemAlbum) as? String { tags["album"] = album }
+        return tags
+    }
+
+    private static func probe(_ url: URL) -> Probe? {
+        executable("ffprobe").flatMap {
             run($0, ["-v", "error", "-protocol_whitelist", "file", "-show_format", "-show_streams", "-of", "json", "-i", url.path])
         }.flatMap { data -> Probe? in
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             return try? decoder.decode(Probe.self, from: data)
         }
-        for (key, value) in probed?.format?.tags ?? [:] where !value.trimmingCharacters(in: .whitespaces).isEmpty {
-            values[key.lowercased()] = value
+    }
+
+    /// Reads tags from every source and keeps, for each field, the first value that is not garbled:
+    /// FFmpeg first, then macOS's own reader, then Spotlight.
+    private static func textTags(_ url: URL, metadata: [AVMetadataItem], probed: Probe?) async -> [String: String] {
+        var values: [String: String] = [:]
+        for (key, value) in probed?.format?.tags ?? [:] {
+            if let clean = cleanTag(value) { values[key.lowercased()] = clean }
         }
+        for (key, identifier) in [("title", AVMetadataIdentifier.commonIdentifierTitle),
+            ("artist", .commonIdentifierArtist), ("album", .commonIdentifierAlbumName)] where values[key] == nil {
+            let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier).first
+            if let clean = cleanTag(try? await item?.load(.stringValue)) { values[key] = clean }
+        }
+        if values["title"] == nil || values["artist"] == nil || values["album"] == nil {
+            for (key, value) in spotlightTags(url) where values[key] == nil {
+                if let clean = cleanTag(value) { values[key] = clean }
+            }
+        }
+        return values
+    }
+
+    /// Re-reads only the song text, used to repair songs imported with garbled names.
+    static func reread(_ url: URL) async -> [String: String] {
+        let metadata = (try? await AVURLAsset(url: url).load(.commonMetadata)) ?? []
+        return await textTags(url, metadata: metadata, probed: probe(url))
+    }
+
+    static func inspect(_ url: URL) async -> Track {
+        let asset = AVURLAsset(url: url)
+        let metadata = (try? await asset.load(.commonMetadata)) ?? []
+        func item(_ identifier: AVMetadataIdentifier) -> AVMetadataItem? {
+            AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier).first
+        }
+        let probed = probe(url)
+        let values = await textTags(url, metadata: metadata, probed: probed)
         let filename = url.deletingPathExtension().lastPathComponent
         let parts = filename.components(separatedBy: " - ")
         let poet = values["artist"] ?? (parts.count > 1 ? parts[0] : "未知歌手")
