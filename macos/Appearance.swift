@@ -1,0 +1,159 @@
+import AppKit
+import SwiftUI
+
+struct Cover: View {
+    let image: NSImage?
+    var radius: CGFloat = 12
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.34, green: 0.30, blue: 0.24), Color(white: 0.14)],
+                               startPoint: .topTrailing, endPoint: .bottomLeading)
+                if let image {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                } else {
+                    Image(systemName: "music.note").font(.system(size: geo.size.width * 0.29, weight: .light))
+                        .foregroundColor(Color(red: 0.91, green: 0.84, blue: 0.71))
+                }
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: radius))
+        .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(.primary.opacity(0.10), lineWidth: 1))
+        .accessibilityHidden(true)
+    }
+}
+
+struct VisualGlass: NSViewRepresentable {
+    let material: NSVisualEffectView.Material
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        updateNSView(view, context: context)
+        return view
+    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = material
+        view.blendingMode = .withinWindow
+        view.state = .followsWindowActiveState
+    }
+}
+
+struct CoverShade {
+    let hue: Double
+    let saturation: Double
+    let brightness: Double
+
+    static let neutral = [CoverShade(hue: 0.08, saturation: 0.2, brightness: 0.55),
+        CoverShade(hue: 0.12, saturation: 0.23, brightness: 0.53),
+        CoverShade(hue: 0.04, saturation: 0.13, brightness: 0.42)]
+
+    @MainActor static func extract(_ image: NSImage?) -> [CoverShade] {
+        let size = 40
+        guard let image, let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
+                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else { return neutral }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = graphics
+        image.draw(in: NSRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size)))
+        NSGraphicsContext.restoreGraphicsState()
+
+        struct Bucket { var score = 0.0; var saturation = 0.0; var brightness = 0.0 }
+        var buckets = Array(repeating: Bucket(), count: 24)
+        for y in 0..<size {
+            for x in 0..<size {
+                guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let s = Double(pixel.saturationComponent), b = Double(pixel.brightnessComponent)
+                if pixel.alphaComponent < 0.5 || s < 0.16 || b < 0.13 { continue }
+                let bucket = Int((pixel.hueComponent * 24).rounded()) % 24
+                let weight = s * s * (0.25 + b)
+                buckets[bucket].score += weight
+                buckets[bucket].saturation += s * weight
+                buckets[bucket].brightness += b * weight
+            }
+        }
+        let sorted = buckets.indices.sorted { buckets[$0].score > buckets[$1].score }
+        guard let first = sorted.first, buckets[first].score > 2.5 else { return neutral }
+        var chosen: [Int] = [first]
+        for index in sorted.dropFirst() where buckets[index].score >= buckets[first].score * 0.07 {
+            if chosen.allSatisfy({ min(abs($0 - index), 24 - abs($0 - index)) >= 3 }) { chosen.append(index) }
+            if chosen.count == 3 { break }
+        }
+        while chosen.count < 3 { chosen.append(chosen.last!) }
+        return chosen.map {
+            CoverShade(hue: Double($0) / 24, saturation: buckets[$0].saturation / buckets[$0].score,
+                       brightness: buckets[$0].brightness / buckets[$0].score)
+        }
+    }
+
+    func color(light: Bool, ground: Bool = false) -> Color {
+        if light {
+            return Color(hue: hue, saturation: ground ? 0.06 + saturation * 0.1 : 0.12 + saturation * 0.28,
+                         brightness: ground ? 0.97 : 0.83 + brightness * 0.12)
+        }
+        return Color(hue: hue, saturation: ground ? 0.11 + saturation * 0.26 : 0.24 + saturation * 0.52,
+                     brightness: ground ? 0.16 : 0.30 + brightness * 0.22)
+    }
+}
+
+struct MovingCoverBackdrop: View {
+    let shades: [CoverShade]
+    @Environment(\.colorScheme) var scheme
+    @Environment(\.accessibilityReduceMotion) var motionOff
+    var animated = true
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motionOff || !animated)) { tick in
+            GeometryReader { layout in
+                let time = (motionOff || !animated) ? 0 : tick.date.timeIntervalSinceReferenceDate
+                let light = scheme == .light
+                let hue = shades[0].color(light: light, ground: true)
+                ZStack {
+                    hue
+                    Canvas { context, size in
+                        let origins = [CGPoint(x: 0.15, y: 0.28), CGPoint(x: 0.82, y: 0.33), CGPoint(x: 0.49, y: 0.98)]
+                        let bounds = Path(CGRect(origin: .zero, size: size))
+                        for (i, shade) in shades.enumerated() {
+                            let phase = time / (3.4 + Double(i) * 0.65) + Double(i) * 2.1
+                            let center = CGPoint(x: (origins[i].x + sin(phase) * 0.16) * size.width,
+                                                 y: (origins[i].y + cos(phase + 0.6) * 0.19) * size.height)
+                            let color = shade.color(light: light)
+                            context.fill(bounds, with: .radialGradient(
+                                Gradient(stops: [.init(color: color.opacity(0.92), location: 0),
+                                    .init(color: color.opacity(0.63), location: 0.34),
+                                    .init(color: color.opacity(0), location: 1)]),
+                                center: center, startRadius: 8, endRadius: max(size.width, size.height) * 0.64))
+                        }
+                    }
+                    LinearGradient(colors: [.clear, hue.opacity(light ? 0.25 : 0.38)], startPoint: .leading, endPoint: .trailing)
+                }
+                .frame(width: layout.size.width, height: layout.size.height)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+struct ArtworkPalette: ViewModifier {
+    let cover: String?
+    let store: PlayerStore
+    let animated: Bool
+    @State private var shades = CoverShade.neutral
+
+    func body(content: Content) -> some View {
+        content.background(MovingCoverBackdrop(shades: shades, animated: animated))
+            .onAppear(perform: refresh)
+            .onChange(of: cover) { _ in refresh() }
+    }
+
+    private func refresh() { shades = CoverShade.extract(store.image(cover)) }
+}
+
+extension View {
+    func artworkPalette(_ cover: String?, store: PlayerStore, animated: Bool = true) -> some View {
+        modifier(ArtworkPalette(cover: cover, store: store, animated: animated))
+    }
+}

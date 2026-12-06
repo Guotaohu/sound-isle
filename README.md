@@ -1,40 +1,28 @@
-<p align="center"><img src="macos/AppIcon.png" width="128" alt=""></p>
+<p align="center"><img src="macos/AppIcon.png" width="100" alt=""></p>
 
 <h1 align="center">声屿 Sound Isle</h1>
 
-<p align="center">一个安静、好看的本地音乐播放器 · 原生 Mac 应用</p>
-
-<p align="center"><a href="../../releases/latest"><b>⬇︎ 下载最新版（DMG）</b></a></p>
-
----
-
-## 功能
-
-- 导入本地歌曲或整个文件夹，按歌曲、专辑、歌手浏览
-- 逐行同步歌词，支持本地 LRC 和联网搜索歌词
-- 沉浸歌词：流动的封面背景，点左下角封面即可打开 / 收起
-- 歌词时间微调：每首歌可以单独提前或延后
-- 歌手照片和百科简介自动联网获取
-- 关掉窗口音乐继续播放，点 Dock 图标回来
+<p align="center">原生 macOS 本地音乐播放器</p>
 
 ## 安装
 
-1. 打开 [Releases](../../releases/latest)，下载 `SoundIsle-…-apple-silicon.dmg`。
-2. 双击 DMG，把「声屿」拖进「应用程序」。
-3. 第一次打开如果被拦住：**系统设置 → 隐私与安全性 → 仍要打开**。
+从 [GitHub Releases](../../releases/latest) 下载 DMG，把「声屿」拖入「应用程序」。需要 Apple 芯片和 macOS 12 或更新版本。
 
-> 只支持 Apple 芯片（M1 及以后）的 Mac，需要 macOS 12 或更新版本。
+原生版使用自己的本地资料库。首次打开时可从原音乐文件夹导入，音乐仍留在原位置。装好带 Sparkle 的版本后，可以在「声屿 → 检查更新…」检查新版。平时会自动检查，并可按系统更新提示安装。
 
-## 文件说明
+## 功能
 
-| 位置 | 是什么 |
-| --- | --- |
-| `web/index.html` | 播放器的界面（整个应用的内容） |
-| `macos/main.swift` | 原生 Mac 外壳（Swift + WebKit） |
-| `macos/Info.plist` | 应用名称、图标、版本等信息 |
-| `scripts/build-mac.sh` | 打包成 `.app` 和 `.dmg` |
-| `.github/workflows/release.yml` | GitHub 自动打包、自动发布 |
+- 从 Finder 拖入音乐，或使用系统文件和文件夹选择器。
+- 按歌曲、歌手、专辑、收藏浏览，显示内嵌或同文件夹封面。
+- 浏览 3D 封面流，点底部封面展开或收起沉浸歌词。
+- 支持本地 LRC、LRCLIB 搜索、逐行同步及单曲歌词时间微调。
+- 提供歌曲音频信息、专辑与歌手资料、播放队列、随机和循环。
+- 关掉窗口后继续播放，点击 Dock 图标回到播放器。
 
-## 发布新版本
+播放由 AVFoundation 处理。随应用分发的 LGPL FFmpeg 辅助程序为 WMA、APE、Ogg/Opus 等提供本地解码，并读取音频标签。歌词或百科请求只发送搜索词。
 
-每次把改动上传到 `main`，GitHub 都会自动在苹果电脑上打包，并在 Releases 里生成新的 DMG 下载。
+## 构建和发布
+
+`macos/` 包含 SwiftUI、AppKit 界面和本地播放逻辑。GitHub Actions 在 Mac 构建机上编译并验证 DMG。Apple 芯片 Mac 上也可运行 `scripts/build-mac.sh`。
+
+测试分支构建的 DMG 在对应 Actions 构建的 artifacts 中。稳定发布使用 `v2.x.y` 标签。仓库的 Actions Secret `SPARKLE_PRIVATE_KEY` 与 Actions Variable `SPARKLE_PUBLIC_KEY` 来自同一组 Sparkle EdDSA 密钥。发布时验证更新签名，并将 DMG、更新 ZIP、appcast.xml 和 FFmpeg 对应源码放在同一个 Release。源码和文档位于公开仓库，私钥仅存于签名环境。

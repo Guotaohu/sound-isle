@@ -1,0 +1,421 @@
+import AppKit
+import AVFoundation
+import Combine
+import MediaPlayer
+
+enum RepeatMode: Int, CaseIterable {
+    case off, queue, track
+    var icon: String { self == .track ? "repeat.1" : "repeat" }
+    var name: String {
+        switch self { case .off: return "关闭循环"; case .queue: return "循环队列"; case .track: return "单曲循环" }
+    }
+}
+
+enum Shelf: Hashable {
+    case home, songs, albums, artists, favorites, album(String), artist(String)
+
+    var label: String {
+        switch self {
+        case .home: return "首页"; case .songs: return "歌曲"; case .albums, .album: return "专辑"
+        case .artists, .artist: return "歌手"; case .favorites: return "我喜欢"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .home: return "house"; case .songs: return "music.note"; case .albums, .album: return "square.stack"
+        case .artists, .artist: return "person"; case .favorites: return "heart"
+        }
+    }
+}
+
+@MainActor
+final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    @Published private(set) var tracks: [Track] = []
+    @Published private(set) var albums: [Album] = []
+    @Published private(set) var artists: [Artist] = []
+    @Published private(set) var currentID: UUID? = nil
+    @Published private(set) var queue: [UUID] = []
+    @Published private(set) var playing = false
+    @Published private(set) var loadingAudio = false
+    @Published private(set) var position: Double = 0
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var importing: String? = nil
+    @Published private(set) var profiles: [String: WikiProfile] = [:]
+    @Published var problem: AppProblem?
+    @Published var shelf: Shelf = .home
+    @Published var query: String = ""
+    @Published var immersive: Bool = false
+    @Published var lyricsPanel: Bool = true
+    @Published var lyricsDialog: Bool = false
+    @Published var queueDialog: Bool = false
+    @Published var inspected: Track?
+    @Published var volume = UserDefaults.standard.object(forKey: "volume") as? Double ?? 0.8 {
+        didSet { audio?.volume = Float(volume); UserDefaults.standard.set(volume, forKey: "volume") }
+    }
+    @Published var appearance = UserDefaults.standard.string(forKey: "appearance") ?? "system" {
+        didSet { UserDefaults.standard.set(appearance, forKey: "appearance") }
+    }
+    @Published var coverFlow = UserDefaults.standard.bool(forKey: "coverFlow") {
+        didSet { UserDefaults.standard.set(coverFlow, forKey: "coverFlow") }
+    }
+    @Published var repeatMode = RepeatMode.off
+    @Published private(set) var shuffling = false
+
+    private var byID: [UUID: Track] = [:]
+    private var originalQueue: [UUID] = []
+    private var audio: AVAudioPlayer?
+    private var conversion: Conversion?
+    private var tempAudio: URL?
+    private var operation = UUID()
+    private var timer: Timer?
+    private var safeToWrite = true
+    private let images = NSCache<NSString, NSImage>()
+
+    var current: Track? { currentID.flatMap { byID[$0] } }
+    var currentLyrics: Lyrics? { current?.lyrics }
+    var activeLine: Int? { currentLyrics?.index(at: position) }
+    var currentAlbum: Album? { current.flatMap { song in albums.first { $0.id == song.albumID } } }
+
+    override init() {
+        super.init()
+        do {
+            try LibraryDisk.prepare()
+            tracks = try LibraryDisk.read()
+        } catch {
+            safeToWrite = false
+            problem = AppProblem("音乐库资料无法读取。原始资料保留在应用的支持文件夹内。")
+        }
+        if let raw = UserDefaults.standard.data(forKey: "wikiProfiles"),
+           let known = try? JSONDecoder().decode([String: WikiProfile].self, from: raw) { profiles = known }
+        reindex()
+        if let value = UserDefaults.standard.string(forKey: "currentTrack"), let id = UUID(uuidString: value), byID[id] != nil {
+            currentID = id
+        } else { currentID = tracks.first?.id }
+        duration = current?.duration ?? 0
+        setQueue(tracks.map(\.id), first: currentID)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        installMediaKeys()
+    }
+
+    func track(_ id: UUID) -> Track? { byID[id] }
+    func artwork(for track: Track) -> String? { track.artwork ?? albums.first { $0.id == track.albumID }?.artwork }
+
+    func image(_ name: String?) -> NSImage? {
+        guard let name, !name.contains("/") else { return nil }
+        if let cached = images.object(forKey: name as NSString) { return cached }
+        guard let image = NSImage(contentsOf: LibraryDisk.artwork.appendingPathComponent(name)) else { return nil }
+        images.setObject(image, forKey: name as NSString)
+        return image
+    }
+
+    func navigate(_ destination: Shelf) {
+        immersive = false
+        query = ""
+        shelf = destination
+    }
+
+    private func reindex() {
+        byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        albums = Dictionary(grouping: tracks, by: \.albumID).map { id, rows in
+            Album(id: id, tracks: rows.sorted(by: Self.albumOrder))
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        artists = Dictionary(grouping: tracks, by: \.artistID).map { id, rows in
+            Artist(id: id, tracks: rows.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private static func albumOrder(_ left: Track, _ right: Track) -> Bool {
+        if (left.disc ?? 1) != (right.disc ?? 1) { return (left.disc ?? 1) < (right.disc ?? 1) }
+        if left.trackNumber != right.trackNumber { return (left.trackNumber ?? .max) < (right.trackNumber ?? .max) }
+        return left.title.localizedStandardCompare(right.title) == .orderedAscending
+    }
+
+    private func save() {
+        guard safeToWrite else { problem = AppProblem("音乐库资料暂不可写入。"); return }
+        do { try LibraryDisk.write(tracks) }
+        catch { problem = AppProblem("保存音乐库失败。\n\(error.localizedDescription)") }
+    }
+
+    func chooseMusic(folders: Bool = false) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = !folders
+        panel.canChooseDirectories = folders
+        panel.allowsMultipleSelection = true
+        panel.prompt = "导入"
+        panel.begin { [weak self] response in
+            if response == .OK { self?.importMusic(panel.urls) }
+        }
+    }
+
+    func importMusic(_ urls: [URL]) {
+        guard importing == nil, !urls.isEmpty else { return }
+        guard safeToWrite else { problem = AppProblem("请先恢复音乐库资料，再导入新歌曲。"); return }
+        importing = "正在读取音乐文件…"
+        let known = Set(tracks.map(\.path))
+        Task { [weak self] in
+            let files = await Task.detached(priority: .userInitiated) { Media.files(urls).filter { !known.contains($0.path) } }.value
+            guard let self else { return }
+            if files.isEmpty {
+                importing = nil
+                problem = AppProblem("没有找到新的音乐文件。")
+                return
+            }
+            var newTracks: [Track] = []
+            for (index, file) in files.enumerated() {
+                importing = "正在导入 \(index + 1) / \(files.count)"
+                let track = await Task.detached(priority: .userInitiated) { await Media.inspect(file) }.value
+                newTracks.append(track)
+            }
+            tracks.append(contentsOf: newTracks)
+            reindex()
+            for id in newTracks.map(\.id) {
+                originalQueue.append(id)
+                queue.append(id)
+            }
+            if currentID == nil { currentID = newTracks.first?.id; duration = current?.duration ?? 0 }
+            save()
+            importing = nil
+        }
+    }
+
+    func setLyrics(_ value: Lyrics, for id: UUID) {
+        change(id) { $0.lyrics = value }
+    }
+
+    func attachLyrics(to id: UUID? = nil) {
+        guard let id = id ?? currentID else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "导入歌词"
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            do { self?.setLyrics(try Lyrics.read(from: url), for: id) }
+            catch { self?.problem = AppProblem(error.localizedDescription) }
+        }
+    }
+
+    func adjustLyrics(_ delta: Double) {
+        guard let id = currentID, var lyrics = currentLyrics, !lyrics.lines.isEmpty else { return }
+        lyrics.adjustment = min(60, max(-60, ((lyrics.adjustment + delta) * 10).rounded() / 10))
+        setLyrics(lyrics, for: id)
+    }
+
+    func resetLyricsAdjustment() {
+        guard let id = currentID, var lyrics = currentLyrics else { return }
+        lyrics.adjustment = 0
+        setLyrics(lyrics, for: id)
+    }
+
+    func favorite(_ id: UUID) { change(id) { $0.favorite.toggle() } }
+
+    private func change(_ id: UUID, _ edit: (inout Track) -> Void) {
+        guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        edit(&tracks[index])
+        reindex()
+        save()
+    }
+
+    func remove(_ id: UUID) {
+        guard safeToWrite, let track = byID[id] else { return }
+        if currentID == id { releaseAudio(); currentID = nil; duration = 0 }
+        tracks.removeAll { $0.id == id }
+        originalQueue.removeAll { $0 == id }
+        queue.removeAll { $0 == id }
+        if let art = track.artwork { try? FileManager.default.removeItem(at: LibraryDisk.artwork.appendingPathComponent(art)) }
+        reindex()
+        save()
+    }
+
+    func setProfile(_ profile: WikiProfile, for key: String) {
+        profiles[key] = profile
+        if let data = try? JSONEncoder().encode(profiles) { UserDefaults.standard.set(data, forKey: "wikiProfiles") }
+    }
+
+    private func setQueue(_ ids: [UUID], first: UUID?) {
+        originalQueue = ids
+        queue = shuffling ? ([first].compactMap { $0 } + ids.filter { $0 != first }.shuffled()) : ids
+    }
+
+    func toggleShuffle() {
+        shuffling.toggle()
+        setQueue(originalQueue, first: currentID)
+    }
+
+    func nextRepeat() {
+        repeatMode = RepeatMode(rawValue: (repeatMode.rawValue + 1) % RepeatMode.allCases.count) ?? .off
+    }
+
+    func play(_ id: UUID, in songs: [Track]? = nil) {
+        guard let track = byID[id] else { return }
+        if let songs { setQueue(songs.map(\.id), first: id) }
+        if !queue.contains(id) { setQueue([id], first: id) }
+        if id == currentID, audio != nil { togglePlayback(); return }
+        open(track, at: 0, autoplay: true)
+    }
+
+    func togglePlayback() {
+        if loadingAudio { releaseAudio(); return }
+        if let audio {
+            if audio.isPlaying { audio.pause(); playing = false }
+            else {
+                if position >= duration - 0.05 { audio.currentTime = 0 }
+                playing = audio.play()
+            }
+            position = audio.currentTime
+            nowPlaying()
+        } else if let track = current ?? tracks.first {
+            open(track, at: position, autoplay: true)
+        }
+    }
+
+    func seek(_ second: Double) {
+        let target = max(0, min(duration, second))
+        if let audio {
+            audio.currentTime = target
+            position = target
+            nowPlaying()
+        } else if let track = current { open(track, at: target, autoplay: false) }
+    }
+
+    func advance(_ direction: Int, automatically: Bool = false) {
+        guard !queue.isEmpty else { return }
+        if direction == -1, position > 3, !automatically { seek(0); return }
+        if automatically, repeatMode == .track, let track = current {
+            seek(0)
+            if let audio { playing = audio.play(); nowPlaying() }
+            else { open(track, at: 0, autoplay: true) }
+            return
+        }
+        let index = currentID.flatMap { queue.firstIndex(of: $0) } ?? (direction > 0 ? -1 : queue.count)
+        var candidate = index + direction
+        if !queue.indices.contains(candidate), repeatMode == .queue { candidate = direction > 0 ? 0 : queue.count - 1 }
+        guard queue.indices.contains(candidate), let next = byID[queue[candidate]] else { return }
+        open(next, at: 0, autoplay: true)
+    }
+
+    private func releaseAudio() {
+        operation = UUID()
+        conversion?.cancel()
+        conversion = nil
+        audio?.stop()
+        audio = nil
+        if let tempAudio { try? FileManager.default.removeItem(at: tempAudio) }
+        tempAudio = nil
+        playing = false
+        loadingAudio = false
+        position = 0
+    }
+
+    private func open(_ track: Track, at start: Double, autoplay: Bool) {
+        releaseAudio()
+        currentID = track.id
+        duration = track.duration
+        UserDefaults.standard.set(track.id.uuidString, forKey: "currentTrack")
+        guard FileManager.default.fileExists(atPath: track.path) else {
+            problem = AppProblem("找不到音乐文件。请把文件移回原位置，或重新导入。")
+            return
+        }
+        if let player = try? AVAudioPlayer(contentsOf: track.url), player.prepareToPlay() {
+            install(player, start: start, autoplay: autoplay)
+            return
+        }
+        let job = Conversion()
+        conversion = job
+        let request = operation
+        loadingAudio = true
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try Media.convert(track.url, with: job) }
+            }.value
+            guard let self, operation == request else {
+                if case let .success(file) = result { try? FileManager.default.removeItem(at: file) }
+                return
+            }
+            conversion = nil
+            loadingAudio = false
+            switch result {
+            case let .success(file):
+                do {
+                    let player = try AVAudioPlayer(contentsOf: file)
+                    tempAudio = file
+                    install(player, start: start, autoplay: autoplay)
+                } catch {
+                    try? FileManager.default.removeItem(at: file)
+                    problem = AppProblem("解码后的音乐无法播放。")
+                }
+            case let .failure(error):
+                if !(error is CancellationError) { problem = AppProblem(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func install(_ player: AVAudioPlayer, start: Double, autoplay: Bool) {
+        audio = player
+        player.delegate = self
+        player.volume = Float(volume)
+        duration = player.duration
+        position = min(duration, max(0, start))
+        player.currentTime = position
+        playing = autoplay && player.play()
+        nowPlaying(includeArtwork: true)
+    }
+
+    private func tick() {
+        guard let audio, audio.isPlaying else { return }
+        position = audio.currentTime
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self, self.audio === player else { return }
+            self.playing = false
+            self.position = flag ? self.duration : player.currentTime
+            self.nowPlaying()
+            if flag { self.advance(1, automatically: true) }
+        }
+    }
+
+    private func installMediaKeys() {
+        let remote = MPRemoteCommandCenter.shared()
+        remote.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.togglePlayback() }; return .success
+        }
+        remote.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in if self?.playing == false { self?.togglePlayback() } }; return .success
+        }
+        remote.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in if self?.playing == true { self?.togglePlayback() } }; return .success
+        }
+        remote.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.advance(1) }; return .success
+        }
+        remote.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.advance(-1) }; return .success
+        }
+        remote.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let value = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime else { return .commandFailed }
+            Task { @MainActor in self?.seek(value) }; return .success
+        }
+    }
+
+    private func nowPlaying(includeArtwork: Bool = false) {
+        guard let track = current else { return }
+        let center = MPNowPlayingInfoCenter.default()
+        var data = includeArtwork ? [:] : center.nowPlayingInfo ?? [:]
+        data[MPMediaItemPropertyTitle] = track.title
+        data[MPMediaItemPropertyArtist] = track.artist
+        data[MPMediaItemPropertyAlbumTitle] = track.album
+        data[MPMediaItemPropertyPlaybackDuration] = duration
+        data[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
+        data[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
+        if includeArtwork, let image = image(artwork(for: track)) {
+            data[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        }
+        center.nowPlayingInfo = data
+    }
+}

@@ -1,44 +1,80 @@
-name: Build Mac app
+name: Build native Mac app
 
 on:
   push:
-    branches: [main]
+    branches: [native-player, main]
+    tags: ['v2.*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release
+  group: mac-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   mac:
-    runs-on: macos-15          # Apple Silicon machine
+    runs-on: macos-15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-
       - name: Pick version
         id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          BASE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/Info.plist)"
-          echo "tag=v${BASE}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-
-      - name: Build 声屿.app and DMG
-        run: scripts/build-mac.sh "${{ steps.version.outputs.tag }}"
-
-      - name: Keep the DMG with this build
+          if [[ "$REF_TYPE" == tag ]]; then
+            [[ "$REF_NAME" =~ ^v2\.[0-9]+\.[0-9]+$ ]]
+            version="${REF_NAME#v}"
+          else
+            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/Info.plist)"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build and verify the native app and DMG
+        id: build
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/build-mac.sh "$VERSION"
+      - name: Verify native app structure and lyrics
+        run: |
+          xcrun swiftc -swift-version 5 macos/Models.swift tests/LyricsSmoke.swift -o "$RUNNER_TEMP/sound-isle-tests"
+          "$RUNNER_TEMP/sound-isle-tests"
+          binary="dist/声屿.app/Contents/MacOS/SoundIsle"
+          otool -L "$binary" | grep Sparkle
+          if otool -L "$binary" | grep -q WebKit; then exit 1; fi
+          codesign --verify --deep --strict "dist/声屿.app"
+      - name: Keep the installable DMG with this build
         uses: actions/upload-artifact@v4
         with:
-          name: SoundIsle-mac
+          name: SoundIsle-native
           path: dist/*.dmg
-
-      - name: Publish the download (Releases page)
+          if-no-files-found: error
+      - name: Sign the update and publish the version
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          DMG: ${{ steps.build.outputs.dmg }}
+          ZIP: ${{ steps.build.outputs.zip }}
         run: |
-          gh release create "${{ steps.version.outputs.tag }}" dist/*.dmg \
-            --target "$GITHUB_SHA" \
-            --title "声屿 ${{ steps.version.outputs.tag }}" \
-            --notes-file .github/release-notes.md \
-            --latest
+          set -euo pipefail
+          if [[ -z "$SPARKLE_PRIVATE_KEY" || -z "$SPARKLE_PUBLIC_KEY" ]]; then
+            echo "::error::Set the SPARKLE_PRIVATE_KEY secret and the matching SPARKLE_PUBLIC_KEY variable before publishing."
+            exit 1
+          fi
+          sign_tool=".deps/sparkle-2.10.1/bin/sign_update"
+          signature="$(printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$sign_tool" --ed-key-file - "$ZIP")"
+          python3 scripts/make-appcast.py "$ZIP" "dist/声屿.app/Contents/Info.plist" "$GITHUB_REPOSITORY" "$RELEASE_TAG" dist/appcast.xml <<< "$signature"
+          verification="$(python3 -c 'import sys,xml.etree.ElementTree as E; print(E.parse(sys.argv[1]).find(".//enclosure").attrib["{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature"])' dist/appcast.xml)"
+          xcrun swift scripts/verify-update.swift "$ZIP" "$SPARKLE_PUBLIC_KEY" "$verification"
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$sign_tool" --ed-key-file - dist/appcast.xml
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$sign_tool" --ed-key-file - --verify dist/appcast.xml
+          unset SPARKLE_PRIVATE_KEY
+          gh release create "$RELEASE_TAG" "$DMG" "$ZIP" dist/appcast.xml .deps/ffmpeg-8.1.3.tar.xz \
+            --verify-tag --title "声屿 $RELEASE_TAG" --notes-file .github/release-notes.md --latest

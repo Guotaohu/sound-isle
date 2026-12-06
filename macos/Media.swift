@@ -1,0 +1,211 @@
+import AppKit
+import AVFoundation
+
+enum LibraryDisk {
+    static let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Sound Isle", isDirectory: true)
+    static let artwork = directory.appendingPathComponent("Artwork", isDirectory: true)
+    static let library = directory.appendingPathComponent("Library.json")
+    static func prepare() throws {
+        try FileManager.default.createDirectory(at: artwork, withIntermediateDirectories: true)
+    }
+    static func read() throws -> [Track] {
+        do { return try JSONDecoder().decode([Track].self, from: Data(contentsOf: library)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    }
+    static func write(_ records: [Track]) throws {
+        try prepare()
+        try JSONEncoder().encode(records).write(to: library, options: .atomic)
+    }
+}
+
+enum Media {
+    static let extensions: Set<String> = ["mp3", "flac", "wav", "wave", "m4a", "m4b", "aac", "mp4", "alac", "aiff", "aif", "aifc", "caf", "wma", "asf", "ape", "ogg", "oga", "opus", "webm", "wv"]
+
+    static func files(_ selections: [URL]) -> [URL] {
+        let fm = FileManager.default
+        var paths = Set<String>()
+        var output: [URL] = []
+        func insert(_ url: URL) {
+            let file = url.resolvingSymlinksInPath().standardizedFileURL
+            guard extensions.contains(file.pathExtension.lowercased()),
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  paths.insert(file.path).inserted else { return }
+            output.append(file)
+        }
+        for item in selections {
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: item.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                let walker = fm.enumerator(at: item, includingPropertiesForKeys: [.isRegularFileKey],
+                    options: [.skipsHiddenFiles, .skipsPackageDescendants])
+                if let walker { for case let file as URL in walker { insert(file) } }
+            } else {
+                insert(item)
+            }
+        }
+        return output.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+    }
+
+    private struct Probe: Decodable {
+        struct Format: Decodable {
+            let duration: String?
+            let tags: [String: String]?
+        }
+        struct Stream: Decodable {
+            let codecType: String?
+            let codecName: String?
+            let sampleRate: String?
+            let channels: Int?
+            let bitsPerSample: Int?
+            let bitsPerRawSample: String?
+            let bitRate: String?
+        }
+        let format: Format?
+        let streams: [Stream]?
+    }
+
+    static func executable(_ name: String) -> URL? {
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").appendingPathComponent(name)
+        return FileManager.default.isExecutableFile(atPath: helper.path) ? helper : nil
+    }
+
+    private static func run(_ exe: URL, _ args: [String]) -> Data? {
+        let proc = Process()
+        let pipe = Pipe()
+        proc.executableURL = exe
+        proc.arguments = args
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0 ? data : nil
+        } catch { return nil }
+    }
+
+    static func inspect(_ url: URL) async -> Track {
+        let asset = AVURLAsset(url: url)
+        let metadata = (try? await asset.load(.commonMetadata)) ?? []
+        func item(_ identifier: AVMetadataIdentifier) -> AVMetadataItem? {
+            AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier).first
+        }
+        var values: [String: String] = [:]
+        for (key, identifier) in [("title", AVMetadataIdentifier.commonIdentifierTitle),
+            ("artist", .commonIdentifierArtist), ("album", .commonIdentifierAlbumName)] {
+            if let value = try? await item(identifier)?.load(.stringValue) { values[key] = value }
+        }
+        let probed = executable("ffprobe").flatMap {
+            run($0, ["-v", "error", "-protocol_whitelist", "file", "-show_format", "-show_streams", "-of", "json", "-i", url.path])
+        }.flatMap { data -> Probe? in
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try? decoder.decode(Probe.self, from: data)
+        }
+        for (key, value) in probed?.format?.tags ?? [:] where !value.trimmingCharacters(in: .whitespaces).isEmpty {
+            values[key.lowercased()] = value
+        }
+        let filename = url.deletingPathExtension().lastPathComponent
+        let parts = filename.components(separatedBy: " - ")
+        let poet = values["artist"] ?? (parts.count > 1 ? parts[0] : "未知歌手")
+        let title = values["title"] ?? (parts.count > 1 ? parts.dropFirst().joined(separator: " - ") : filename)
+        var track = Track(path: url.path, title: title, artist: poet, album: values["album"] ?? "未标注专辑",
+            albumArtist: values["album_artist"] ?? values["albumartist"] ?? poet)
+        let stream = probed?.streams?.first { $0.codecType == "audio" }
+        let nativeDuration = (try? await asset.load(.duration))?.seconds ?? 0
+        let duration = probed?.format?.duration.flatMap(Double.init) ?? nativeDuration
+        track.duration = duration.isFinite ? max(0, duration) : 0
+        track.codec = stream?.codecName ?? url.pathExtension.uppercased()
+        track.sampleRate = stream?.sampleRate.flatMap(Int.init)
+        track.channels = stream?.channels
+        track.bitRate = stream?.bitRate.flatMap(Int.init)
+        track.bitDepth = stream?.bitsPerRawSample.flatMap(Int.init) ?? stream?.bitsPerSample
+        if track.bitDepth == 0 { track.bitDepth = nil }
+        track.year = values["date"] ?? values["year"]
+        track.genre = values["genre"]
+        track.label = values["label"] ?? values["publisher"] ?? values["organization"]
+        track.trackNumber = values["track"]?.split(separator: "/").first.flatMap { Int($0) }
+        track.disc = (values["disc"] ?? values["discnumber"])?.split(separator: "/").first.flatMap { Int($0) }
+
+        let folder = url.deletingLastPathComponent()
+        let companions = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        if let file = companions.first(where: { $0.pathExtension.lowercased() == "lrc" && folded($0.deletingPathExtension().lastPathComponent) == folded(filename) }) {
+            track.lyrics = try? Lyrics.read(from: file)
+        } else if let raw = values["lyrics"] ?? values["unsyncedlyrics"] ?? values["syncedlyrics"] {
+            track.lyrics = Lyrics.parse(raw, source: "内嵌歌词")
+        }
+        var image = try? await item(.commonIdentifierArtwork)?.load(.dataValue)
+        if image == nil, probed?.streams?.contains(where: { $0.codecType == "video" }) == true, let ffmpeg = executable("ffmpeg") {
+            image = run(ffmpeg, ["-v", "error", "-protocol_whitelist", "file,pipe", "-i", url.path,
+                "-map", "0:v:0", "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-"])
+        }
+        if image == nil,
+           let file = companions.first(where: {
+               ["jpg", "jpeg", "png", "webp"].contains($0.pathExtension.lowercased()) &&
+               [folded(filename), "cover", "folder", "front", "封面"].contains(folded($0.deletingPathExtension().lastPathComponent))
+           }) {
+            image = try? Data(contentsOf: file)
+        }
+        if let image, image.count <= 32 * 1024 * 1024, let bitmap = NSBitmapImageRep(data: image),
+           let converted = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.87]) {
+            let name = track.id.uuidString + ".jpg"
+            if (try? converted.write(to: LibraryDisk.artwork.appendingPathComponent(name), options: .atomic)) != nil {
+                track.artwork = name
+            }
+        }
+        return track
+    }
+
+    static func convert(_ url: URL, with work: Conversion) throws -> URL {
+        guard let executable = executable("ffmpeg") else { throw AppProblem("此格式需要音频解码组件。") }
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("sound-isle-" + UUID().uuidString + ".wav")
+        let args = ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i", url.path, "-map", "0:a:0", "-vn",
+                    "-c:a", "pcm_s24le", "-f", "wav", target.path]
+        do {
+            try work.run(executable, args: args)
+            return target
+        } catch {
+            try? FileManager.default.removeItem(at: target)
+            throw error
+        }
+    }
+}
+
+final class Conversion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    private var process: Process?
+
+    func cancel() {
+        lock.lock()
+        stopped = true
+        if let process, process.isRunning { process.terminate() }
+        lock.unlock()
+    }
+
+    func run(_ executable: URL, args: [String]) throws {
+        let task = Process()
+        task.executableURL = executable
+        task.arguments = args
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        try start(task)
+        task.waitUntilExit()
+        lock.lock()
+        process = nil
+        let cancelled = stopped
+        lock.unlock()
+        if cancelled { throw CancellationError() }
+        guard task.terminationStatus == 0 else { throw AppProblem("无法解码这首歌曲。") }
+    }
+
+    private func start(_ process: Process) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if stopped { throw CancellationError() }
+        try process.run()
+        self.process = process
+    }
+}
