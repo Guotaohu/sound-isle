@@ -3,11 +3,14 @@ name: Build Mac app
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   mac:
@@ -15,11 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build 声屿.app and DMG
-        id: build
+      - name: Pick version
+        id: version
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME}"; else VERSION="0.0.${GITHUB_RUN_NUMBER}"; fi
-          scripts/build-mac.sh "$VERSION"
+          BASE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/Info.plist)"
+          echo "tag=v${BASE}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build 声屿.app and DMG
+        run: scripts/build-mac.sh "${{ steps.version.outputs.tag }}"
 
       - name: Keep the DMG with this build
         uses: actions/upload-artifact@v4
@@ -27,11 +33,12 @@ jobs:
           name: SoundIsle-mac
           path: dist/*.dmg
 
-      - name: Publish a release (only for version tags like v1.0.0)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish the download (Releases page)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.dmg \
-            --title "声屿 $GITHUB_REF_NAME" \
-            --notes-file .github/release-notes.md
+          gh release create "${{ steps.version.outputs.tag }}" dist/*.dmg \
+            --target "$GITHUB_SHA" \
+            --title "声屿 ${{ steps.version.outputs.tag }}" \
+            --notes-file .github/release-notes.md \
+            --latest
