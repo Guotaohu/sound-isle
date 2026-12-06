@@ -312,7 +312,6 @@ private struct ScrollObserver: NSViewRepresentable {
     func makeNSView(context: Context) -> MonitorView { MonitorView() }
     func updateNSView(_ view: MonitorView, context: Context) { view.onScroll = onScroll }
 }
-}
 
 struct ImmersiveLyrics: View {
     @ObservedObject var store: PlayerStore
