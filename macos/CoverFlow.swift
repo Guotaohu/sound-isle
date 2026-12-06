@@ -7,7 +7,7 @@ import SwiftUI
 // from behind the cover and turns while the music plays. The same strip appears inline in the album
 // page and as a full-window stage with the track list and the line of lyrics being sung.
 
-private func flowDrag(_ store: PlayerStore) -> some Gesture {
+@MainActor private func flowDrag(_ store: PlayerStore) -> some Gesture {
     DragGesture(minimumDistance: 24).onEnded { value in
         guard abs(value.translation.width) > abs(value.translation.height) else { return }
         store.moveFlow(value.translation.width < 0 ? 1 : -1)
