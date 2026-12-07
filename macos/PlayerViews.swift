@@ -14,8 +14,6 @@ struct AdaptiveTransportBar: View {
 struct TransportBar: View {
     @ObservedObject var store: PlayerStore
     var width: CGFloat = 1100
-    @State private var seeking = false
-    @State private var position: Double = 0
 
     private var roomy: Bool { width >= 860 }
     private var narrow: Bool { width < 640 }
@@ -25,19 +23,7 @@ struct TransportBar: View {
             nowPlaying.frame(width: narrow ? 46 : (roomy ? 220 : 160), alignment: .leading)
             VStack(spacing: 5) {
                 buttons
-                HStack(spacing: 8) {
-                    Text(clock(seeking ? position : store.position)).frame(width: 34, alignment: .trailing)
-                    ThinSlider(value: Binding(get: { seeking ? position : store.position }, set: { position = $0 }),
-                               range: 0...max(0.1, store.duration),
-                               onEditing: { active in
-                                   if active { position = store.position; seeking = true }
-                                   else { store.seek(position); seeking = false }
-                               })
-                        .disabled(store.duration <= 0)
-                        .accessibilityLabel("播放进度")
-                    Text(clock(store.duration)).frame(width: 34, alignment: .leading)
-                }
-                .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.secondary)
+                ProgressRow(store: store, playback: store.clock)
             }
             .frame(width: narrow ? max(200, width - 200) : (roomy ? 330 : 280))
             HStack(spacing: 14) {
@@ -124,6 +110,30 @@ struct TransportBar: View {
     private func playerButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: icon).font(.system(size: 13)).frame(width: 18, height: 20).contentShape(Rectangle()) }
             .buttonStyle(PressGlyphStyle()).foregroundColor(.secondary).help(label).accessibilityLabel(label)
+    }
+}
+
+/// Time and progress bar: the only part of the control bar that redraws while the music plays.
+private struct ProgressRow: View {
+    @ObservedObject var store: PlayerStore
+    @ObservedObject var playback: PlaybackClock
+    @State private var seeking = false
+    @State private var position: Double = 0
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(clock(seeking ? position : playback.position)).frame(width: 34, alignment: .trailing)
+            ThinSlider(value: Binding(get: { seeking ? position : playback.position }, set: { position = $0 }),
+                       range: 0...max(0.1, store.duration),
+                       onEditing: { active in
+                           if active { position = playback.position; seeking = true }
+                           else { store.seek(position); seeking = false }
+                       })
+                .disabled(store.duration <= 0)
+                .accessibilityLabel("播放进度")
+            Text(clock(store.duration)).frame(width: 34, alignment: .leading)
+        }
+        .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.secondary)
     }
 }
 

@@ -85,12 +85,18 @@ struct FlowArt: View {
 /// The disc behind the centre cover. It is the only part that redraws while the music plays,
 /// so the covers around it stay still and cheap.
 struct SpinningDisc: View {
-    @ObservedObject var store: PlayerStore
+    let store: PlayerStore
     let image: NSImage?
 
-    var body: some View {
-        CompactDisc(image: image, angle: store.position * 40)
-            .animation(.linear(duration: 0.16), value: store.position)
+    var body: some View { Spin(clock: store.clock, image: image) }
+
+    private struct Spin: View {
+        @ObservedObject var clock: PlaybackClock
+        let image: NSImage?
+        var body: some View {
+            CompactDisc(image: image, angle: clock.position * 40)
+                .animation(.linear(duration: 0.16), value: clock.position)
+        }
     }
 }
 

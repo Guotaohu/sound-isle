@@ -30,15 +30,29 @@ enum Shelf: Hashable {
 }
 
 @MainActor
+final class PlaybackClock: ObservableObject {
+    @Published var position: Double = 0
+}
+
+@MainActor
 final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
-    @Published private(set) var tracks: [Track] = []
+    @Published private(set) var tracks: [Track] = [] { didSet { updateActiveLine() } }
     @Published private(set) var albums: [Album] = []
     @Published private(set) var artists: [Artist] = []
-    @Published private(set) var currentID: UUID? = nil
+    @Published private(set) var currentID: UUID? = nil { didSet { updateActiveLine() } }
     @Published private(set) var queue: [UUID] = []
     @Published private(set) var playing = false
     @Published private(set) var loadingAudio = false
-    @Published private(set) var position: Double = 0
+    /// The playback time lives in its own small object. It changes about seven times a second while
+    /// music plays; only the time label, the progress bar and the spinning disc watch it, so the
+    /// library, lists and covers are no longer redrawn on every tick.
+    let clock = PlaybackClock()
+    private(set) var position: Double {
+        get { clock.position }
+        set { clock.position = newValue; updateActiveLine() }
+    }
+    /// The lyric line being sung. Published only when it actually changes (a few times per minute).
+    @Published private(set) var activeLine: Int?
     @Published private(set) var duration: Double = 0
     @Published private(set) var importing: String? = nil
     /// Songs whose file can't be reached right now, usually because their USB stick or disk is unplugged.
@@ -87,7 +101,10 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     var current: Track? { currentID.flatMap { byID[$0] } }
     var currentLyrics: Lyrics? { current?.lyrics }
-    var activeLine: Int? { currentLyrics?.index(at: position) }
+    private func updateActiveLine() {
+        let line = currentLyrics?.index(at: clock.position)
+        if line != activeLine { activeLine = line }
+    }
     var currentAlbum: Album? { current.flatMap { song in albums.first { $0.id == song.albumID } } }
 
     override init() {
