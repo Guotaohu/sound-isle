@@ -523,42 +523,12 @@ struct LibraryBrowser: View {
     }
 
     /// Two-column profile: the encyclopedia text on the left, picture and facts on the right.
+    /// The opened details: just the encyclopedia text, its source and the buttons.
     private func profileCardBody(key: String, query: String, title: String, subtitle: String?, kind: String,
                                  picture: String?, info: [(String, String)]) -> some View {
-        let fields = info.filter { !$0.1.isEmpty }.map(ProfileField.init)
         let profile = store.profiles[key]
         let wide = contentWidth > 760
-        let image = store.image(picture)
-
-        let side = VStack(alignment: .leading, spacing: 14) {
-            Cover(image: image, radius: 16)
-                .frame(width: wide ? 240 : 112)
-                .shadow(color: .black.opacity(0.38), radius: 18, y: 10)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 19, weight: .bold)).lineLimit(2)
-                if let subtitle { Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
-            }
-            VStack(spacing: 0) {
-                ForEach(fields) { field in
-                    Divider().opacity(0.6)
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(field.id).font(.callout).foregroundStyle(.secondary)
-                        Spacer(minLength: 12)
-                        Text(field.value).font(.callout.weight(.semibold).monospacedDigit())
-                            .multilineTextAlignment(.trailing).lineLimit(2).textSelection(.enabled)
-                    }
-                    .padding(.vertical, 9)
-                }
-                Divider().opacity(0.6)
-            }
-        }
-        .frame(width: wide ? 240 : nil, alignment: .leading)
-
-        let main = VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Text(kind + "简介").font(.system(size: 13, weight: .bold)).foregroundColor(.accentColor)
-                Rectangle().fill(Color.accentColor.opacity(0.5)).frame(width: 34, height: 1)
-            }
+        return VStack(alignment: .leading, spacing: 16) {
             if let profile {
                 ProfileText(text: profile.extract)
                 HStack(spacing: 14) {
@@ -566,35 +536,26 @@ struct LibraryBrowser: View {
                     Link("CC BY-SA 4.0", destination: URL(string: "https://creativecommons.org/licenses/by-sa/4.0/")!)
                 }
                 .font(.caption)
-                .padding(.top, 4)
+                .foregroundStyle(.secondary)
             } else {
                 Text("还没有\(kind)简介。可以从维基百科联网查找，找到后会保存在这里。")
                     .font(.system(size: 15)).foregroundStyle(.secondary).lineSpacing(6)
             }
-            Spacer(minLength: 0)
             HStack(spacing: 8) {
                 Button { wiki = WikiSelection(id: key, term: query) } label: {
                     Label(profile == nil ? "联网查找简介" : "更换联网资料", systemImage: "globe")
                 }
-                if profile != nil { Button("移除简介") { store.removeProfile(key) } }
+                .buttonStyle(PillButtonStyle())
+                if profile != nil {
+                    Button("移除简介") { store.removeProfile(key) }.buttonStyle(PillButtonStyle())
+                }
             }
+            .padding(.top, 4)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .topTrailing) {
-            Text("\u{201C}").font(.custom("Georgia-Bold", size: 170)).foregroundColor(Color.accentColor.opacity(0.09))
-                .offset(x: 6, y: -52).allowsHitTesting(false).accessibilityHidden(true)
-        }
-
-        return Group {
-            if wide {
-                HStack(alignment: .top, spacing: 38) { main; side }
-            } else {
-                VStack(alignment: .leading, spacing: 22) { side; main }
-            }
-        }
-        .padding(.horizontal, wide ? 32 : 20)
-        .padding(.top, 8)
-        .padding(.bottom, wide ? 30 : 20)
+        .frame(maxWidth: 760, alignment: .leading)
+        .padding(.horizontal, wide ? 28 : 18)
+        .padding(.top, 4)
+        .padding(.bottom, wide ? 26 : 18)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

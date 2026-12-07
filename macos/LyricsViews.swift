@@ -23,7 +23,6 @@ struct LyricsPane: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if !enlarged, let song = store.current { nowPlaying(song) }
             if store.current == nil {
                 blank("先选择一首歌曲", "music.note")
             } else if let lyrics = store.currentLyrics {
@@ -226,22 +225,6 @@ struct LyricsPane: View {
             instant.disablesAnimations = true
             withTransaction(instant) { scrollY = target }
         }
-    }
-
-    /// Small cover, title and artist at the top of the side panel.
-    private func nowPlaying(_ song: Track) -> some View {
-        HStack(spacing: 11) {
-            Cover(image: store.image(store.artwork(for: song)), radius: 7).frame(width: 44)
-                .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(song.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
-                Text(song.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 4)
-        .padding(.bottom, 10)
     }
 
     private func blank(_ title: String, _ symbol: String) -> some View {
