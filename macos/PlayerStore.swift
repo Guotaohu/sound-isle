@@ -123,7 +123,8 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         refreshAvailability()
         watchDrives()
         repairGarbledNames()
-        if let value = UserDefaults.standard.string(forKey: "currentTrack"), let id = UUID(uuidString: value), byID[id] != nil {
+        if Preference.flag(Preference.resumeLastTrack),
+           let value = UserDefaults.standard.string(forKey: "currentTrack"), let id = UUID(uuidString: value), byID[id] != nil {
             currentID = id
         } else { currentID = tracks.first?.id }
         duration = current?.duration ?? 0
@@ -495,10 +496,22 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     /// Looks the singer's photo up online once; the result is kept on disk.
     func wantArtistPhoto(_ artist: Artist) {
-        guard artistPhotos[artist.id] == nil, artist.name != "未知歌手",
+        guard Preference.flag(Preference.artistPhotosOnline),
+              artistPhotos[artist.id] == nil, artist.name != "未知歌手",
               !photoQueue.contains(where: { $0.id == artist.id }) else { return }
         photoQueue.append((id: artist.id, name: artist.name))
         if photoWorker == nil { photoWorker = Task { [weak self] in await self?.runPhotoQueue() } }
+    }
+
+    /// Forget every singer photo found so far (and delete the files) so they are looked up again.
+    func resetArtistPhotos() {
+        for file in artistPhotos.values where !file.isEmpty && !file.contains("/") {
+            try? FileManager.default.removeItem(at: LibraryDisk.artwork.appendingPathComponent(file))
+        }
+        photoQueue.removeAll()
+        artistPhotos = [:]
+        UserDefaults.standard.set(artistPhotos, forKey: "artistPhotos")
+        notify("已清除歌手照片，打开歌手页面时会重新获取")
     }
 
     private func runPhotoQueue() async {

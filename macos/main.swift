@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var keyMonitor: Any?
     private var mouseMonitor: Any?
     private var hideAfterFullScreen = false
+    private var settingsWindow: NSWindow?
 
     #if SPARKLE_UPDATES
     private var updater: SPUStandardUpdaterController?
@@ -94,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Closing keeps the music playing. In full screen, leave full screen first, otherwise an empty black space remains.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if !Preference.flag(Preference.keepPlayingWhenClosed), store.playing { store.togglePlayback() }
         if sender.styleMask.contains(.fullScreen) {
             hideAfterFullScreen = true
             sender.toggleFullScreen(nil)
@@ -124,6 +126,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func immersive(_ sender: Any?) { showWindow(nil); store.immersive.toggle() }
     @objc private func fullScreen(_ sender: Any?) { window.toggleFullScreen(nil) }
 
+    /// One settings window, reused; it stays dark like the main window.
+    @objc private func showSettings(_ sender: Any?) {
+        if let settingsWindow {
+            settingsWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        var automatic: Binding<Bool>? = nil
+        var checkNow: (() -> Void)? = nil
+        #if SPARKLE_UPDATES
+        if let updater {
+            automatic = Binding(get: { updater.updater.automaticallyChecksForUpdates },
+                                set: { updater.updater.automaticallyChecksForUpdates = $0 })
+            checkNow = { updater.checkForUpdates(nil) }
+        }
+        #endif
+        let view = SettingsView(store: store, automaticUpdates: automatic, checkForUpdates: checkNow)
+        let settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 640),
+                                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        settings.title = "设置"
+        settings.appearance = NSAppearance(named: .darkAqua)
+        settings.isReleasedWhenClosed = false
+        settings.contentViewController = NSHostingController(rootView: view)
+        settings.center()
+        settings.makeKeyAndOrderFront(nil)
+        settingsWindow = settings
+    }
+
     private func installMenus() {
         let root = NSMenu()
         func menu(_ title: String) -> NSMenu {
@@ -143,6 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let application = menu("声屿")
         add(application, "关于声屿", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        application.addItem(.separator())
+        add(application, "设置…", #selector(showSettings(_:)), ",", target: self)
         #if SPARKLE_UPDATES
         if let updater {
             add(application, "检查更新…", #selector(SPUStandardUpdaterController.checkForUpdates(_:)), target: updater)

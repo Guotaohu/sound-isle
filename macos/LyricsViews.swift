@@ -12,7 +12,9 @@ struct LyricsPane: View {
     @State private var contentHeight: CGFloat = 0
     @State private var manual = false
 
-    private var lyricSize: CGFloat { enlarged ? 34 : 20 }
+    @AppStorage(Preference.sideLyricSize) private var sideSize = 20.0
+    @AppStorage(Preference.immersiveLyricSize) private var immersiveSize = 34.0
+    private var lyricSize: CGFloat { CGFloat(enlarged ? immersiveSize : sideSize) }
     private func lineColor(_ index: Int) -> Color {
         guard let active = store.activeLine else { return .white.opacity(enlarged ? 0.42 : 0.5) }
         if index == active { return .white }
@@ -313,6 +315,7 @@ private struct ScrollObserver: NSViewRepresentable {
 
 struct ImmersiveLyrics: View {
     @ObservedObject var store: PlayerStore
+    @AppStorage(Preference.flowingBackground) private var flowing = true
 
     var body: some View {
         let hasLyrics = store.currentLyrics != nil
@@ -356,7 +359,7 @@ struct ImmersiveLyrics: View {
             }
         }
         .foregroundColor(.white)
-        .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store)
+        .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: flowing)
         .animation(.easeInOut(duration: 0.35), value: hasLyrics)
     }
 
