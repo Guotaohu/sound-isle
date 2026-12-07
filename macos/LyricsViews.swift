@@ -217,7 +217,10 @@ struct LyricsPane: View {
 
     /// Move the column so the current line sits a little above the middle.
     private func glide(_ height: CGFloat, animate: Bool = true) {
-        guard let frame = frames[store.activeLine ?? -1] ?? frames.min(by: { $0.key < $1.key })?.value else { return }
+        // Blank lines (breaks, the end marker) have no frame: stay on the last sung line above them.
+        let active = store.activeLine ?? -1
+        let anchor = frames.keys.filter { $0 <= active }.max() ?? frames.keys.min()
+        guard let key = anchor, let frame = frames[key] else { return }
         let target = max(0, frame.midY - height * 0.37)
         guard abs(target - scrollY) > 0.5 else { return }
         if animate && motionReady {

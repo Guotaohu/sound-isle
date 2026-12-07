@@ -11,6 +11,17 @@ struct AdaptiveTransportBar: View {
     }
 }
 
+/// The same bar, but only as tall as itself, so the space above it stays clickable.
+struct RevealedTransportBar: View {
+    @ObservedObject var store: PlayerStore
+    var width: CGFloat
+    var body: some View {
+        TransportBar(store: store, width: width)
+            .frame(width: width)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct TransportBar: View {
     @ObservedObject var store: PlayerStore
     var width: CGFloat = 1100

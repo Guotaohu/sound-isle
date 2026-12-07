@@ -151,6 +151,13 @@ struct RootView: View {
 
     /// Full-window views hide the control bar. Moving the mouse to the bottom edge slides it up.
     private var revealBar: some View {
+        GeometryReader { area in
+            revealBarBody(width: area.size.width)
+                .frame(width: area.size.width, height: area.size.height, alignment: .bottom)
+        }
+    }
+
+    private func revealBarBody(width: CGFloat) -> some View {
         ZStack(alignment: .bottom) {
             Color.clear
                 .frame(height: 30)
@@ -159,7 +166,7 @@ struct RootView: View {
                     if inside && !store.immersiveBar { withAnimation(.easeOut(duration: 0.28)) { store.immersiveBar = true } }
                 }
             if store.immersiveBar {
-                AdaptiveTransportBar(store: store)
+                RevealedTransportBar(store: store, width: width)
                 .onHover { inside in
                     if !inside { withAnimation(.easeIn(duration: 0.25)) { store.immersiveBar = false } }
                 }
