@@ -272,6 +272,64 @@ enum Media {
         return pictures.map { ($0, score($0)) }.filter { $0.1 > 0 }.max { $0.1 < $1.1 }?.0
     }
 
+    /// One song cut out of a whole-album file (CUE), as its own FLAC with its name, tags and cover — what a
+    /// person expects to get when dragging that song somewhere. Lossless, and kept in the cache for next time.
+    static func exportSong(_ song: Track) throws -> URL {
+        guard let start = song.start else { return song.url }
+        guard let ffmpeg = executable("ffmpeg") else { throw AppProblem("需要音频解码组件。") }
+        let fm = FileManager.default
+        let folder = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Sound Isle/Songs", isDirectory: true)
+            .appendingPathComponent(song.id.uuidString, isDirectory: true)
+        let target = folder.appendingPathComponent(exportName(song))
+        if fm.fileExists(atPath: target.path) { return target }
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pending = folder.appendingPathComponent(".pending-" + UUID().uuidString + ".flac")
+        var input = ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-ss", String(format: "%.4f", start)]
+        if let end = song.end { input += ["-t", String(format: "%.4f", max(0.1, end - start))] }
+        input += ["-i", song.path]
+        var tags: [String] = []
+        for (key, value) in [("title", song.title), ("artist", song.artist), ("album", song.album),
+                             ("album_artist", song.albumArtist), ("track", song.trackNumber.map(String.init) ?? ""),
+                             ("disc", song.disc.map(String.init) ?? ""), ("date", song.year ?? ""), ("genre", song.genre ?? "")]
+            where !value.isEmpty { tags += ["-metadata", "\(key)=\(value)"] }
+        let audio = ["-map", "0:a:0", "-c:a", "flac", "-compression_level", "5"]
+        let cover = song.artwork.map { LibraryDisk.artwork.appendingPathComponent($0) }.flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil }
+        var attempts: [[String]] = []
+        if let cover {
+            attempts.append(input + ["-i", cover.path] + audio + ["-map", "1:0", "-c:v", "copy", "-disposition:v", "attached_pic"]
+                            + tags + ["-f", "flac", pending.path])
+        }
+        attempts.append(input + audio + tags + ["-f", "flac", pending.path])
+        var lastError: Error = AppProblem("无法导出这首歌。")
+        for args in attempts {
+            do {
+                try Conversion().run(ffmpeg, args: args)
+                try? fm.removeItem(at: target)
+                try fm.moveItem(at: pending, to: target)
+                return target
+            } catch {
+                try? fm.removeItem(at: pending)
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// "03 稳稳的幸福.flac", safe as a file name.
+    static func exportName(_ song: Track) -> String {
+        let number = song.trackNumber.map { String(format: "%02d ", $0) } ?? ""
+        let title = song.title.replacingOccurrences(of: "/", with: "／").replacingOccurrences(of: ":", with: "：")
+        return number + title + ".flac"
+    }
+
+    /// Already cut out earlier: the file, if it is still in the cache.
+    static func exportedSong(_ song: Track) -> URL? {
+        let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Sound Isle/Songs/\(song.id.uuidString)/\(exportName(song))")
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
     static func convert(_ url: URL, with work: Conversion) throws -> URL {
         guard let executable = executable("ffmpeg") else { throw AppProblem("此格式需要音频解码组件。") }
         let target = FileManager.default.temporaryDirectory.appendingPathComponent("sound-isle-" + UUID().uuidString + ".wav")

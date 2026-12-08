@@ -263,8 +263,9 @@ struct RootView: View {
         group.notify(queue: .main) {
             // A song dragged out of 声屿 and dropped back in is already in the library: nothing to say.
             let known = Set(store.tracks.map(\.path))
-            let urls = files.urls
-            if !urls.isEmpty, urls.allSatisfy({ known.contains($0.path) }) { return }
+            // Songs cut out of an album file for dragging live in the cache: they are already in the library too.
+            let urls = files.urls.filter { !$0.path.contains("/Caches/Sound Isle/Songs/") }
+            if urls.isEmpty || urls.allSatisfy({ known.contains($0.path) }) { return }
             store.importMusic(urls)
         }
         return true
@@ -674,6 +675,24 @@ struct SongActions: View {
 
 /// What a song carries when it is dragged out of 声屿: the music file.
 func songDragItem(_ song: Track) -> NSItemProvider {
+    // A song inside a whole-album file: hand over just that song, cut out as its own lossless file.
+    if song.start != nil {
+        if let ready = Media.exportedSong(song), let provider = NSItemProvider(contentsOf: ready) {
+            provider.suggestedName = ready.deletingPathExtension().lastPathComponent
+            return provider
+        }
+        let provider = NSItemProvider()
+        provider.suggestedName = (Media.exportName(song) as NSString).deletingPathExtension
+        provider.registerFileRepresentation(forTypeIdentifier: "org.xiph.flac", fileOptions: [], visibility: .all) { done in
+            let progress = Progress(totalUnitCount: 1)
+            DispatchQueue.global(qos: .userInitiated).async {
+                do { done(try Media.exportSong(song), false, nil) } catch { done(nil, false, error) }
+                progress.completedUnitCount = 1
+            }
+            return progress
+        }
+        return provider
+    }
     let provider = NSItemProvider(contentsOf: song.url) ?? NSItemProvider()
     provider.suggestedName = song.url.deletingPathExtension().lastPathComponent
     return provider
