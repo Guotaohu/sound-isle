@@ -18,6 +18,9 @@ import java.net.URLEncoder
 import kotlin.math.abs
 import kotlin.math.max
 
+/** A release of the Android app on GitHub. */
+data class AppRelease(val version: String, val page: String, val apk: String?, val apkSize: Long)
+
 /** One result of a lyrics search, from LRCLIB or NetEase. */
 data class LyricCandidate(
     val title: String,
@@ -444,5 +447,36 @@ object MusicServices {
             return pic.replaceFirst("http://", "https://") + "?param=800y800"
         }
         return null
+    }
+
+    // MARK: Updates
+
+    /** The newest published Android release, or null if there is none yet. */
+    suspend fun latestAndroidRelease(): AppRelease? {
+        val (status, body) = get("https://api.github.com/repos/Guotaohu/sound-isle/releases?per_page=30",
+            mapOf("Accept" to "application/vnd.github+json"))
+        if (status != 200) throw Unreachable("暂时无法检查更新。")
+        val releases = JSONArray(body)
+        for (i in 0 until releases.length()) {
+            val r = releases.getJSONObject(i)
+            val tag = r.optString("tag_name")
+            if (!tag.startsWith("android-v") || r.optBoolean("draft") || r.optBoolean("prerelease")) continue
+            val assets = r.optJSONArray("assets")
+            val apk = assets?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optString("name").endsWith(".apk") } }
+            return AppRelease(tag.removePrefix("android-v"), r.optString("html_url"),
+                apk?.optString("browser_download_url"), apk?.optLong("size") ?: 0L)
+        }
+        return null
+    }
+
+    fun isNewer(candidate: String, current: String): Boolean {
+        val a = candidate.split(".").map { it.toIntOrNull() ?: 0 }
+        val b = current.split(".").map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until max(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
     }
 }

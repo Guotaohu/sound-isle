@@ -49,11 +49,14 @@ import com.guotaohu.soundisle.Prefs
 import com.guotaohu.soundisle.library.Library
 import com.guotaohu.soundisle.net.MusicServices
 import com.guotaohu.soundisle.playback.Playback
+import com.guotaohu.soundisle.update.UpdateState
+import com.guotaohu.soundisle.update.Updater
 import kotlinx.coroutines.launch
 
 /** 设置: the same groups as the Mac app's settings window, for what applies on a phone. */
 @Composable
 fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
+    val scope = rememberCoroutineScope()
     val folders by Library.folders.collectAsState()
     val snapshot by Library.snapshot.collectAsState()
     val scan by Library.scan.collectAsState()
@@ -113,8 +116,19 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
                 Line()
                 Action("歌手照片不对？清除并重新获取", Icons.Rounded.Refresh) { Library.resetPhotos() }
             }
-            Text("声屿 ${BuildConfig.VERSION_NAME}", color = Palette.tertiary, fontSize = 12.sp,
-                modifier = Modifier.fillMaxWidth().padding(top = 24.dp), textAlign = TextAlign.Center)
+            Group("更新") {
+                Toggle("自动检查更新", "checkUpdates", Prefs.checkUpdates, "每天检查一次，有新版本时提示你；在应用里下载后直接安装")
+                Line()
+                Action("当前版本 ${BuildConfig.VERSION_NAME} · 立即检查更新", null) {
+                    scope.launch { Updater.check(manual = true) }
+                }
+                when (Updater.state) {
+                    UpdateState.Checking -> Note("正在检查…")
+                    UpdateState.Latest -> Note("已经是最新版本")
+                    is UpdateState.Downloading, is UpdateState.Ready -> Action("查看更新进度", null) { Updater.showing = true }
+                    else -> Unit
+                }
+            }
             Spacer(Modifier.height(140.dp))
         }
     }

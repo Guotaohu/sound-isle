@@ -23,6 +23,7 @@ object Prefs {
         albumYearsOnline.value = store.getBoolean("albumYearsOnline", true)
         albumCoversOnline.value = store.getBoolean("albumCoversOnline", true)
         artistPhotosOnline.value = store.getBoolean("artistPhotosOnline", true)
+        checkUpdates.value = store.getBoolean("checkUpdates", true)
         albumView.value = store.getString("albumView", "grid") ?: "grid"
     }
 
@@ -37,6 +38,7 @@ object Prefs {
     val albumYearsOnline = mutableStateOf(true)
     val albumCoversOnline = mutableStateOf(true)
     val artistPhotosOnline = mutableStateOf(true)
+    val checkUpdates = mutableStateOf(true)
     /** "grid", "flow" or "timeline". */
     val albumView = mutableStateOf("grid")
 
@@ -51,6 +53,7 @@ object Prefs {
     }
 
     fun setAlbumView(value: String) {
+        checkUpdates.value = store.getBoolean("checkUpdates", true)
         albumView.value = value
         store.edit().putString("albumView", value).apply()
     }

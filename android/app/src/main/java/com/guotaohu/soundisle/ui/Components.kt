@@ -172,4 +172,4 @@ fun EmptyNote(title: String, note: String, modifier: Modifier = Modifier, conten
     }
 }
 
-val ListBottom = PaddingValues(bottom = 120.dp)
+val ListBottom = PaddingValues(bottom = 130.dp)

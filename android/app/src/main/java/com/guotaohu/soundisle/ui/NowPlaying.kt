@@ -114,14 +114,24 @@ fun MiniPlayer(onOpen: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     Box(
         Modifier
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 14.dp)
             .fillMaxWidth()
             .shadow(18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(shape)
             .background(Color(0xFF242120).copy(alpha = 0.96f))
             .background(tint.copy(alpha = 0.55f))
             .border(1.dp, Color.White.copy(alpha = 0.09f), shape)
-            .pointerInput(Unit) { detectVerticalDragGestures { _, drag -> if (drag < -12) onOpen() } }
+            // Swipe up opens 正在播放, but only a deliberate swipe: at least 56 dp, counted when the finger lifts,
+            // so a brush on the way to the system's home gesture or while scrolling the list doesn't open it.
+            .pointerInput(Unit) {
+                var travelled = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { travelled = 0f },
+                    onDragEnd = { if (travelled < -56.dp.toPx()) onOpen() },
+                    onDragCancel = { travelled = 0f },
+                    onVerticalDrag = { change, drag -> change.consume(); travelled += drag },
+                )
+            }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpen)
             .semantics { contentDescription = "迷你播放器" },
     ) {

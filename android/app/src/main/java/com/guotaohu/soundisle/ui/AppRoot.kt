@@ -20,6 +20,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +47,8 @@ import com.guotaohu.soundisle.Prefs
 import com.guotaohu.soundisle.library.Library
 import com.guotaohu.soundisle.net.MusicServices
 import com.guotaohu.soundisle.playback.Playback
+import com.guotaohu.soundisle.update.UpdateState
+import com.guotaohu.soundisle.update.Updater
 import kotlinx.coroutines.delay
 
 /** Where the person is in the app. Overlays (正在播放, 沉浸歌词) sit above these. */
@@ -76,6 +85,7 @@ fun AppRoot() {
     }
     // The picker starts in the Music folder, where most people keep their songs.
     val addFolder = { picker.launch(Uri.parse("content://com.android.externalstorage.documents/document/primary%3AMusic")) }
+    val context = LocalContext.current
     val current = Playback.current
     val ground = animatedGround(current?.artwork, Prefs.coverTint.value)
 
@@ -145,7 +155,66 @@ fun AppRoot() {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Toast(problem) }
     }
 
+    // Updates: checked once a day when allowed; the window shows progress and opens the installer.
+    LaunchedEffect(Unit) { Updater.checkDaily(context) }
+    if (Updater.showing) UpdateDialog()
+
     // Keep the folder list in mind so a first run lands on the welcome note.
     val folders by Library.folders.collectAsState()
     LaunchedEffect(folders.isEmpty()) { if (folders.isEmpty()) nav.home() }
+}
+
+@Composable
+private fun UpdateDialog() {
+    val context = LocalContext.current
+    val state = Updater.state
+    val close = { Updater.showing = false }
+    AlertDialog(
+        onDismissRequest = close,
+        containerColor = Color(0xFF1E1C1A),
+        title = {
+            Text(
+                when (state) {
+                    is UpdateState.Available -> "声屿安卓版 ${state.release.version} 可以更新了"
+                    is UpdateState.Downloading -> "正在下载 ${state.release.version}"
+                    is UpdateState.Ready -> "${state.release.version} 已下载完成"
+                    is UpdateState.Failed -> "更新没有完成"
+                    else -> "检查更新"
+                },
+            )
+        },
+        text = {
+            when (state) {
+                is UpdateState.Available -> Text("更新后音乐库、收藏和设置都会保留。" +
+                    if (state.release.apkSize > 0) "安装包约 ${(state.release.apkSize + 524_288) / 1_048_576} MB。" else "")
+                is UpdateState.Downloading -> Column {
+                    LinearProgressIndicator(
+                        progress = { state.progress }, color = Palette.accent, trackColor = Color.White.copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text("${(state.progress * 100).toInt()}%  ·  可以先关掉这个窗口，下载会在后台继续", color = Palette.secondary, fontSize = 13.sp)
+                }
+                is UpdateState.Ready -> Text("点「安装」打开系统的安装界面。第一次更新时，安卓会请你允许声屿安装应用，允许后返回声屿再点一次「安装」。")
+                is UpdateState.Failed -> Text(state.message)
+                else -> Text("正在检查…")
+            }
+        },
+        confirmButton = {
+            when (state) {
+                is UpdateState.Available -> TextButton(onClick = { Updater.download(context, state.release) }) { Text("立即更新") }
+                is UpdateState.Ready -> TextButton(onClick = { Updater.install(context, state.file) }) { Text("安装") }
+                is UpdateState.Failed -> state.release?.let { r -> TextButton(onClick = { Updater.download(context, r) }) { Text("重试") } }
+                    ?: TextButton(onClick = close) { Text("好") }
+                else -> TextButton(onClick = close) { Text("关闭") }
+            }
+        },
+        dismissButton = {
+            when (state) {
+                is UpdateState.Available -> TextButton(onClick = { Updater.skip(state.release) }) { Text("跳过这个版本") }
+                is UpdateState.Ready, is UpdateState.Failed -> TextButton(onClick = close) { Text("稍后") }
+                else -> {}
+            }
+        },
+    )
 }
