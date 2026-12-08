@@ -64,6 +64,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
@@ -133,7 +137,7 @@ fun CoverBackground(artwork: String?, flowing: Boolean) {
                             rotationZ = phase * 3.5f
                             translationX = sin(phase * 0.13f) * size.width * 0.08f
                             translationY = cos(phase * 0.17f) * size.height * 0.05f
-                            alpha = 0.9f
+                            alpha = 0.6f
                         },
                     )
                     Image(
@@ -144,13 +148,13 @@ fun CoverBackground(artwork: String?, flowing: Boolean) {
                             rotationZ = 140f - phase * 2.6f
                             translationX = cos(phase * 0.11f) * size.width * 0.1f
                             translationY = sin(phase * 0.15f) * size.height * 0.07f
-                            alpha = 0.5f
+                            alpha = 0.35f
                         },
                     )
                 }
             }
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f + 0.22f * dim)))
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f + 0.2f * dim)))
     }
 }
 
@@ -220,7 +224,18 @@ private fun SyncedLyrics(lyrics: Lyrics, fontSize: Float, immersive: Boolean) {
         LazyColumn(
             state = state,
             contentPadding = PaddingValues(top = top, bottom = maxHeight * 0.62f),
-            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+            modifier = Modifier.fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent, 0.08f to Color.Black, 0.85f to Color.Black, 1f to Color.Transparent,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+                .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     lastTouch = System.currentTimeMillis()

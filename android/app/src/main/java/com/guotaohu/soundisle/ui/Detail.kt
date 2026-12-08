@@ -109,7 +109,7 @@ fun AlbumScreen(id: String, nav: Nav) {
                     }
                 }
                 item(key = track.id) {
-                    val subtitle = if (track.artist != album.artist) track.artist else ""
+                    val subtitle = if (track.artistId != com.guotaohu.soundisle.core.TextKeys.identity(album.artist)) track.artist else ""
                     TrackRow(
                         track, track.id in favorites, subtitle = subtitle, number = (track.trackNumber ?: (i + 1)).toString(),
                         showCover = false, actions = trackActions(track, favorites, nav),
