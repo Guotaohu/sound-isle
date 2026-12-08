@@ -519,6 +519,9 @@ struct AlbumFlow: View {
 struct AlbumFlowStage: View {
     @ObservedObject var store: PlayerStore
     @Environment(\.accessibilityReduceMotion) var motionOff
+    /// The covers, caption, buttons and track list come in together, after the stage itself has begun
+    /// to rise, so no single row shows up ahead of the rest.
+    @State private var arrived = false
 
     var body: some View {
         let albums = store.albums
@@ -536,6 +539,7 @@ struct AlbumFlowStage: View {
 
                     GeometryReader { area in
                         let listWidth: CGFloat = area.size.width > 980 ? 330 : 0
+                        Group {
                         let cover = max(140, min((area.size.width - listWidth) * 0.28, area.size.height * 0.42, 360))
                         HStack(spacing: 0) {
                             VStack(spacing: 18) {
@@ -569,6 +573,10 @@ struct AlbumFlowStage: View {
                                 .background(LinearGradient(colors: [.clear, .black.opacity(0.22)], startPoint: .leading, endPoint: .trailing))
                             }
                         }
+                        }
+                        .compositingGroup()
+                        .opacity(arrived ? 1 : 0)
+                        .offset(y: arrived || motionOff ? 0 : 26)
                     }
                 }
                 .background(
@@ -583,6 +591,9 @@ struct AlbumFlowStage: View {
         .animation(motionOff ? nil : .spring(response: 0.4, dampingFraction: 0.88), value: store.flowIndex)
         .animation(motionOff ? nil : .spring(response: 0.5, dampingFraction: 0.85), value: store.currentAlbum?.id)
         .animation(motionOff ? .easeInOut(duration: 0.15) : .spring(response: 0.7, dampingFraction: 0.82), value: store.flowFlipped)
-        .onAppear { if store.flowIndex >= albums.count { store.flowIndex = 0 } }
+        .onAppear {
+            if store.flowIndex >= albums.count { store.flowIndex = 0 }
+            withAnimation(motionOff ? .easeOut(duration: 0.2) : .easeOut(duration: 0.5).delay(0.12)) { arrived = true }
+        }
     }
 }

@@ -25,7 +25,7 @@ struct RootView: View {
     @Environment(\.colorScheme) var colors
     @Environment(\.accessibilityReduceMotion) var motionOff
     @State private var dropping = false
-    /// Room kept for the lyrics panel. Changed in one step, never animated, so the library doesn't jitter.
+    /// Room kept for the lyrics panel; slides together with the panel.
     @State private var libraryInset: CGFloat = 0
     /// The toolbar is light, so it moves together with the sliding panel (it is pushed, not jumped).
     @State private var toolbarInset: CGFloat = 0
@@ -66,18 +66,11 @@ struct RootView: View {
                             toolbarInset = libraryInset
                         }
                         .onChange(of: store.lyricsPanel) { open in
+                            // The whole middle (toolbar and library) is pushed aside by the panel in one movement,
+                            // on the same curve as the panel itself, so the two always meet at the edge.
                             withAnimation(motionOff ? nil : .easeInOut(duration: 0.3)) {
                                 toolbarInset = open ? Layout.lyricsWidth + 1 : 0
-                            }
-                            var instant = Transaction()
-                            instant.disablesAnimations = true
-                            if open {
-                                // Slide the panel in over the library first, then give the library its new width once.
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
-                                    if store.lyricsPanel { withTransaction(instant) { libraryInset = Layout.lyricsWidth + 1 } }
-                                }
-                            } else {
-                                withTransaction(instant) { libraryInset = 0 }
+                                libraryInset = toolbarInset
                             }
                         }
                     .frame(minWidth: 0, maxWidth: .infinity)

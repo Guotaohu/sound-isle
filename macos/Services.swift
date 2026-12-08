@@ -263,3 +263,61 @@ extension MusicServices {
         return years.min()
     }
 }
+
+// MARK: - Automatic lyrics
+
+extension MusicServices {
+    /// Lyrics for a song without asking: LRCLIB's exact lookup first (title + artist + album + length),
+    /// then its search under the original name and under the simplified / traditional spelling.
+    /// A result counts only when the title matches and the length is within a few seconds, so a wrong
+    /// song is rather left without lyrics than given someone else's. Synced lyrics win over plain text.
+    /// Returns nil when nothing fits; throws only when LRCLIB could not be reached.
+    func autoLyrics(title: String, artist: String, album: String, duration: Double) async throws -> LyricMatch? {
+        let knownArtist = artist == "未知歌手" ? "" : artist
+        if !knownArtist.isEmpty, let exact = try? await exactLyrics(title: title, artist: knownArtist, album: album, duration: duration),
+           exact.syncedLyrics?.isEmpty == false {
+            return exact
+        }
+        var reached = false
+        var best: (match: LyricMatch, score: Double)?
+        var terms = [[title, knownArtist].joined(separator: " ")]
+        for transform in ["Hant-Hans", "Hans-Hant"] {
+            if let other = terms[0].applyingTransform(StringTransform(rawValue: transform), reverse: false), !terms.contains(other) {
+                terms.append(other)
+            }
+        }
+        for term in terms {
+            guard let found = try? await searchLyrics(term.trimmingCharacters(in: .whitespaces)) else { continue }
+            reached = true
+            for item in found {
+                guard Self.sameName(item.trackName, title) else { continue }
+                if duration > 0, let length = item.duration, abs(length - duration) > 4 { continue }
+                // Another singer's song of the same name counts only when its length is (almost) the same.
+                let artistFits = !knownArtist.isEmpty && Self.sameArtist(item.artistName, knownArtist)
+                if !artistFits {
+                    guard duration > 0, let length = item.duration, abs(length - duration) <= 2 else { continue }
+                }
+                var score = item.syncedLyrics?.isEmpty == false ? 10.0 : 0
+                if artistFits { score += 8 }
+                if let name = item.albumName, Self.sameName(name, album) { score += 3 }
+                if duration > 0, let length = item.duration { score += max(0, 4 - abs(length - duration)) }
+                if best == nil || score > best!.score { best = (item, score) }
+            }
+            if let best, best.score >= 18 { break }   // synced, same artist: good enough, no need to search more
+        }
+        if !reached { throw AppProblem("暂时无法连接歌词服务。") }
+        return best?.match
+    }
+
+    private func exactLyrics(title: String, artist: String, album: String, duration: Double) async throws -> LyricMatch? {
+        var components = URLComponents(string: "https://lrclib.net/api/get")!
+        components.queryItems = [URLQueryItem(name: "track_name", value: title), URLQueryItem(name: "artist_name", value: artist),
+                                 URLQueryItem(name: "album_name", value: album),
+                                 URLQueryItem(name: "duration", value: String(Int(duration.rounded())))]
+        var request = URLRequest(url: components.url!)
+        request.setValue("SoundIsle/2.0 (https://github.com/Guotaohu/sound-isle)", forHTTPHeaderField: "User-Agent")
+        let (body, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(LyricMatch.self, from: body)
+    }
+}

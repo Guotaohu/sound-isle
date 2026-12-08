@@ -49,8 +49,18 @@ struct TransportBar: View {
                 if roomy {
                     AirPlayButton().frame(width: 18, height: 20).help("选择播放设备（AirPlay）")
                     HStack(spacing: 6) {
-                        Image(systemName: store.volume > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                        // Click to mute / unmute. A fixed-width slot, so the buttons to the left never shift
+                        // when the icon changes between the speaker and the crossed-out speaker.
+                        Button { store.toggleMute() } label: {
+                            Image(systemName: store.volume > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                                .font(.system(size: 11))
+                                .frame(width: 18, height: 20, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressGlyphStyle())
+                        .foregroundStyle(.secondary)
+                        .help(store.volume > 0 ? "静音" : "取消静音")
+                        .accessibilityLabel(store.volume > 0 ? "静音" : "取消静音")
                         ThinSlider(value: $store.volume, range: 0...1).frame(width: 70).accessibilityLabel("音量")
                     }
                 }

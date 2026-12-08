@@ -14,6 +14,7 @@ enum Preference {
     static let sidebarTint = "sidebarTint"                  // Bool, true
     static let menuBarPlayer = "menuBarPlayer"              // Bool, true
     static let albumYearsOnline = "albumYearsOnline"        // Bool, true
+    static let autoLyrics = "autoLyrics"                    // Bool, true
 
     static func flag(_ key: String) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 }
@@ -31,6 +32,7 @@ struct SettingsView: View {
     @AppStorage(Preference.flowingBackground) private var flowing = true
     @AppStorage(Preference.artistPhotosOnline) private var photos = true
     @AppStorage(Preference.albumYearsOnline) private var years = true
+    @AppStorage(Preference.autoLyrics) private var autoLyrics = true
     @AppStorage(Preference.discInertia) private var inertia = true
     @AppStorage(Preference.pauseDim) private var pauseDim = true
     @AppStorage(Preference.sidebarTint) private var sidebarTint = true
@@ -67,6 +69,9 @@ struct SettingsView: View {
                     toggle("侧边栏随封面微微变色", $sidebarTint)
                 }
                 section("联网") {
+                    toggle("自动搜索歌词", $autoLyrics, note: "没有歌词的歌，播放时自动从 LRCLIB 查找并配上；配错了可以手动重新搜索")
+                        .onChange(of: autoLyrics) { on in if on { store.findLyricsAutomatically() } }
+                    divider
                     toggle("自动获取歌手照片", $photos, note: "从维基百科查找，只在打开歌手页面时进行")
                     divider
                     toggle("自动补全专辑年份", $years, note: "音乐文件里没写年份的专辑，从 iTunes 和 MusicBrainz 查找；只记在声屿里，不改动音乐文件")

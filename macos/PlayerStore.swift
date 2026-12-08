@@ -40,7 +40,12 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var tracks: [Track] = [] { didSet { updateActiveLine() } }
     @Published private(set) var albums: [Album] = []
     @Published private(set) var artists: [Artist] = []
-    @Published private(set) var currentID: UUID? = nil { didSet { updateActiveLine() } }
+    @Published private(set) var currentID: UUID? = nil {
+        didSet {
+            updateActiveLine()
+            if currentID != oldValue { DispatchQueue.main.async { [weak self] in self?.findLyricsAutomatically() } }
+        }
+    }
     @Published private(set) var queue: [UUID] = []
     @Published private(set) var playing = false { didSet { if playing != oldValue { motionChanged() } } }
     @Published private(set) var loadingAudio = false
@@ -120,6 +125,11 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// Albums whose year was looked up online already (found or not), so each is asked about only once.
     private var yearTried = Set(UserDefaults.standard.stringArray(forKey: "albumYearTried") ?? [])
     private var yearWorker: Task<Void, Never>?
+    /// Songs whose lyrics were already looked for automatically (found or not), so it happens once per song.
+    private var lyricsTried = Set(UserDefaults.standard.stringArray(forKey: "autoLyricsTried") ?? [])
+    private var lyricsLookups = Set<UUID>()
+    /// Volume before muting, restored by the next click on the speaker.
+    private var volumeBeforeMute: Double?
 
     var current: Track? { currentID.flatMap { byID[$0] } }
     var currentLyrics: Lyrics? { current?.lyrics }
@@ -425,6 +435,46 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     /// Forget which albums were looked up, and look again.
+    /// The song that starts playing (and the one after it) gets its lyrics found and attached by itself.
+    /// A wrong match can still be replaced by searching by hand.
+    func findLyricsAutomatically() {
+        guard Preference.flag(Preference.autoLyrics), safeToWrite, let id = currentID else { return }
+        var wanted = [id]
+        if let index = queue.firstIndex(of: id), queue.indices.contains(index + 1) { wanted.append(queue[index + 1]) }
+        for songID in wanted {
+            guard let song = byID[songID], song.lyrics == nil, !lyricsTried.contains(songID.uuidString),
+                  !lyricsLookups.contains(songID) else { continue }
+            lyricsLookups.insert(songID)
+            Task { [weak self] in
+                do {
+                    let match = try await MusicServices.shared.autoLyrics(title: song.title, artist: song.artist,
+                                                                          album: song.album, duration: song.duration)
+                    guard let self else { return }
+                    self.lyricsLookups.remove(songID)
+                    self.lyricsTried.insert(songID.uuidString)
+                    UserDefaults.standard.set(Array(self.lyricsTried), forKey: "autoLyricsTried")
+                    // Only if nothing was attached by hand in the meantime.
+                    if let match, var lyrics = match.lyrics, self.byID[songID]?.lyrics == nil {
+                        lyrics.source = "LRCLIB · 自动匹配"
+                        self.setLyrics(lyrics, for: songID)
+                    }
+                } catch {
+                    self?.lyricsLookups.remove(songID)   // offline: try again next time the song plays
+                }
+            }
+        }
+    }
+
+    func toggleMute() {
+        if volume > 0 {
+            volumeBeforeMute = volume
+            volume = 0
+        } else {
+            volume = max(0.1, volumeBeforeMute ?? 0.6)
+            volumeBeforeMute = nil
+        }
+    }
+
     func retryAlbumYears() {
         yearWorker?.cancel()
         yearWorker = nil
@@ -912,10 +962,27 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             return
         }
-        if let player = try? AVAudioPlayer(contentsOf: track.url), player.prepareToPlay() {
-            install(player, for: track, start: start, autoplay: autoplay)
-            return
+        // Opening is done off the main thread: for a long album file (hundreds of MB, often on a
+        // USB drive) macOS reads through the whole file to index it, which used to freeze the window.
+        let request = operation
+        loadingAudio = true
+        Task { [weak self] in
+            let opened: AVAudioPlayer? = await Task.detached(priority: .userInitiated) {
+                guard let player = try? AVAudioPlayer(contentsOf: track.url), player.prepareToPlay() else { return nil }
+                return player
+            }.value
+            guard let self, self.operation == request else { return }
+            if let opened {
+                self.loadingAudio = false
+                self.install(opened, for: track, start: start, autoplay: autoplay)
+            } else {
+                self.convertAndOpen(track, start: start, autoplay: autoplay)
+            }
         }
+    }
+
+    /// Formats macOS cannot play by itself (APE, WMA, Ogg…): decode to a temporary file first.
+    private func convertAndOpen(_ track: Track, start: Double, autoplay: Bool) {
         let job = Conversion()
         conversion = job
         let request = operation
