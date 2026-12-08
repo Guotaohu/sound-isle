@@ -90,9 +90,13 @@ private struct MiniPlayer: View {
                         Text([song.artist, song.album].joined(separator: " · "))
                             .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    MiniLyric(store: store).padding(.top, 3)
                 }
                 Spacer(minLength: 0)
+            }
+            // The line being sung gets the full width of the player, and wraps to a second line if it is long.
+            // Songs without timed lyrics show no lyric row at all.
+            if let lyrics = store.currentLyrics, !lyrics.lines.isEmpty {
+                MiniLyric(store: store)
             }
             MiniProgress(store: store, playback: store.clock)
             HStack(spacing: 0) {
@@ -144,16 +148,15 @@ private struct MiniLyric: View {
             return text.isEmpty ? nil : text
         }()
         ZStack(alignment: .leading) {
-            Text(line ?? (store.currentLyrics == nil ? "暂无歌词" : "♪"))
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundColor(.white.opacity(line == nil ? 0.4 : 0.88))
-                .lineLimit(1)
+            Text(line ?? "♪")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundColor(.white.opacity(line == nil ? 0.4 : 0.9))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .id(line ?? "")
                 .transition(.opacity)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 16)
-        .clipped()
         .animation(.easeOut(duration: 0.3), value: line)
     }
 }
