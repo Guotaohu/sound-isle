@@ -8,7 +8,7 @@ problems=0
 
 shot() { sleep "${2:-1.5}"; adb exec-out screencap -p > "$shots/$1.png"; echo "screenshot $1"; }
 
-# A slow emulator sometimes shows "… isn't responding": answer "Wait" and carry on.
+# A slow emulator sometimes shows "… isn't responding" for the launcher: close it and carry on.
 dismiss_anr() {
   if grep -q "isn't responding\|没有响应" /tmp/ui.xml 2>/dev/null; then
     local xy
@@ -16,7 +16,7 @@ dismiss_anr() {
 import re, xml.etree.ElementTree as ET
 root = ET.parse('/tmp/ui.xml').getroot()
 for node in root.iter('node'):
-    if re.fullmatch(r'(?i)wait|等待', node.get('text') or ''):
+    if re.fullmatch(r'(?i)close app|关闭应用', node.get('text') or ''):
         x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
         print((x1 + x2) // 2, (y1 + y2) // 2)
         break
