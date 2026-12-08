@@ -56,10 +56,14 @@ final class MenuBarPlayer: NSObject, NSPopoverDelegate {
         } else {
             // Built when opened and dropped when closed, so nothing redraws in the background.
             let open = openWindow
-            popover.contentViewController = NSHostingController(rootView: MiniPlayer(store: store, openWindow: { [weak self] in
+            let hosting = NSHostingController(rootView: MiniPlayer(store: store, openWindow: { [weak self] in
                 self?.popover.performClose(nil)
                 open()
             }))
+            // The pop-over takes exactly the height the player needs, no more.
+            if #available(macOS 13, *) { hosting.sizingOptions = [.preferredContentSize] }
+            popover.contentViewController = hosting
+            popover.contentSize = hosting.view.fittingSize
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
@@ -74,9 +78,11 @@ private struct MiniPlayer: View {
         let song = store.current
         let cover = song.flatMap { store.artwork(for: $0) }
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                // Fixed size on both sides: the cover view is flexible by nature, and in a pop-over that
+                // let it stretch the row (big empty gaps) while drawing the picture small.
                 Cover(image: store.thumbnail(cover, side: 140), radius: 7)
-                    .frame(width: 52)
+                    .frame(width: 56, height: 56)
                     .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song?.title ?? "尚未选择歌曲").font(.system(size: 14, weight: .semibold)).lineLimit(1)
@@ -107,6 +113,7 @@ private struct MiniPlayer: View {
         }
         .padding(.horizontal, 16).padding(.top, 15).padding(.bottom, 12)
         .frame(width: 300)
+        .fixedSize(horizontal: false, vertical: true)
         .background(
             Color(red: 0.06, green: 0.055, blue: 0.05)
                 .overlay(Color.clear.artworkPalette(cover, store: store, animated: false))
@@ -137,9 +144,9 @@ private struct MiniLyric: View {
             return text.isEmpty ? nil : text
         }()
         ZStack(alignment: .leading) {
-            Text(line ?? " ")
+            Text(line ?? (store.currentLyrics == nil ? "暂无歌词" : "♪"))
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundColor(.white.opacity(0.88))
+                .foregroundColor(.white.opacity(line == nil ? 0.4 : 0.88))
                 .lineLimit(1)
                 .id(line ?? "")
                 .transition(.opacity)
