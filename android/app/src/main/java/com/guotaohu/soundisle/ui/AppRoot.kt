@@ -77,7 +77,8 @@ fun AppRoot() {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) Library.addFolder(uri)
     }
-    val addFolder = { picker.launch(null) }
+    // The picker starts in the Music folder, where most people keep their songs.
+    val addFolder = { picker.launch(Uri.parse("content://com.android.externalstorage.documents/document/primary%3AMusic")) }
     val current = Playback.current
     val ground = animatedGround(current?.artwork, Prefs.coverTint.value)
 

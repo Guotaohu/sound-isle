@@ -73,6 +73,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -120,7 +122,8 @@ fun MiniPlayer(onOpen: () -> Unit) {
             .background(tint.copy(alpha = 0.55f))
             .border(1.dp, Color.White.copy(alpha = 0.09f), shape)
             .pointerInput(Unit) { detectVerticalDragGestures { _, drag -> if (drag < -12) onOpen() } }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpen),
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpen)
+            .semantics { contentDescription = "迷你播放器" },
     ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover(track.artwork, Modifier.size(46.dp), radius = 8.dp)

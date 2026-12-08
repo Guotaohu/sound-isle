@@ -137,10 +137,11 @@ fun HomeScreen(nav: Nav, addFolder: () -> Unit) {
 private fun AlbumViewSwitch() {
     val current = Prefs.albumView.value
     Row {
-        listOf("grid" to Icons.Rounded.GridView, "flow" to Icons.Rounded.ViewCarousel, "timeline" to Icons.Rounded.Timeline)
-            .forEach { (key, icon) ->
+        listOf(Triple("grid", Icons.Rounded.GridView, "网格"), Triple("flow", Icons.Rounded.ViewCarousel, "封面流"),
+            Triple("timeline", Icons.Rounded.Timeline, "时间线"))
+            .forEach { (key, icon, name) ->
                 val tint by animateColorAsState(if (current == key) Palette.text else Palette.tertiary, tween(220), label = "view")
-                GlyphButton(icon, size = 20, tint = tint) { Prefs.setAlbumView(key) }
+                GlyphButton(icon, size = 20, tint = tint, description = name) { Prefs.setAlbumView(key) }
             }
     }
 }
