@@ -126,7 +126,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var yearTried = Set(UserDefaults.standard.stringArray(forKey: "albumYearTried") ?? [])
     private var yearWorker: Task<Void, Never>?
     /// Songs whose lyrics were already looked for automatically (found or not), so it happens once per song.
-    private var lyricsTried = Set(UserDefaults.standard.stringArray(forKey: "autoLyricsTried") ?? [])
+    private var lyricsTried = Set(UserDefaults.standard.stringArray(forKey: "autoLyricsTried2") ?? [])
     private var lyricsLookups = Set<UUID>()
     /// Volume before muting, restored by the next click on the speaker.
     private var volumeBeforeMute: Double?
@@ -140,7 +140,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     var currentAlbum: Album? { current.flatMap { song in albumIndex[song.albumID].map { albums[$0] } } }
     private var albumIndex: [String: Int] = [:]
     private var artistIndex: [String: Int] = [:]
-    private var searchIndex: [UUID: String] = [:]
+    private var searchIndex: [UUID: SearchKey] = [:]
     private var saveTask: Task<Void, Never>?
     private var saveGeneration = 0
     private let writer = LibraryWriter()
@@ -182,8 +182,10 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     /// Search over a folded copy of each song's names, prepared once instead of on every keystroke.
-    func search(_ term: String) -> [Track] {
-        tracks.filter { searchIndex[$0.id]?.contains(term) == true }
+    func search(_ raw: String) -> [Track] {
+        let query = SearchKey.Query(raw)
+        guard !query.text.isEmpty else { return [] }
+        return tracks.filter { searchIndex[$0.id]?.matches(query) == true }
     }
 
     func image(_ name: String?) -> NSImage? {
@@ -248,7 +250,14 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func reindex() {
         byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        searchIndex = Dictionary(tracks.map { ($0.id, $0.searchText) }, uniquingKeysWith: { first, _ in first })
+        // Pinyin and simplified spellings are worked out once per song and reused until its names change.
+        var keys: [UUID: SearchKey] = [:]
+        keys.reserveCapacity(tracks.count)
+        for track in tracks {
+            if let known = searchIndex[track.id], known.signature == SearchKey.signature(track) { keys[track.id] = known }
+            else { keys[track.id] = SearchKey(track) }
+        }
+        searchIndex = keys
         albums = Dictionary(grouping: tracks, by: \.albumID).map { id, rows in
             Album(id: id, tracks: rows.sorted(by: Self.albumOrder))
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -263,7 +272,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// song everywhere it appears instead of regrouping and resorting the whole library.
     private func patch(_ song: Track) {
         byID[song.id] = song
-        searchIndex[song.id] = song.searchText
+        searchIndex[song.id] = SearchKey(song)
         if let a = albumIndex[song.albumID], let t = albums[a].tracks.firstIndex(where: { $0.id == song.id }) {
             albums[a].tracks[t] = song
         }
@@ -447,16 +456,15 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             lyricsLookups.insert(songID)
             Task { [weak self] in
                 do {
-                    let match = try await MusicServices.shared.autoLyrics(title: song.title, artist: song.artist,
+                    let found = try await MusicServices.shared.autoLyrics(title: song.title, artist: song.artist,
                                                                           album: song.album, duration: song.duration)
                     guard let self else { return }
                     self.lyricsLookups.remove(songID)
                     self.lyricsTried.insert(songID.uuidString)
-                    UserDefaults.standard.set(Array(self.lyricsTried), forKey: "autoLyricsTried")
+                    UserDefaults.standard.set(Array(self.lyricsTried), forKey: "autoLyricsTried2")
                     // Only if nothing was attached by hand in the meantime.
-                    if let match, var lyrics = match.lyrics, self.byID[songID]?.lyrics == nil {
-                        lyrics.source = "LRCLIB · 自动匹配"
-                        self.setLyrics(lyrics, for: songID)
+                    if let found, self.byID[songID]?.lyrics == nil {
+                        self.setLyrics(found, for: songID)
                     }
                 } catch {
                     self?.lyricsLookups.remove(songID)   // offline: try again next time the song plays

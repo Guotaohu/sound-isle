@@ -272,7 +272,30 @@ extension MusicServices {
     /// A result counts only when the title matches and the length is within a few seconds, so a wrong
     /// song is rather left without lyrics than given someone else's. Synced lyrics win over plain text.
     /// Returns nil when nothing fits; throws only when LRCLIB could not be reached.
-    func autoLyrics(title: String, artist: String, album: String, duration: Double) async throws -> LyricMatch? {
+    func autoLyrics(title: String, artist: String, album: String, duration: Double) async throws -> Lyrics? {
+        var reached = false
+        var plainFallback: Lyrics?
+        do {
+            if let found = try await lrclibLyrics(title: title, artist: artist, album: album, duration: duration) {
+                reached = true
+                if found.syncedLyrics?.isEmpty == false, var lyrics = found.lyrics {
+                    lyrics.source = "LRCLIB · 自动匹配"
+                    return lyrics
+                }
+                plainFallback = found.lyrics.map { var l = $0; l.source = "LRCLIB · 自动匹配"; return l }
+            } else { reached = true }
+        } catch {}
+        // Second source, mostly for Chinese songs LRCLIB doesn't have.
+        do {
+            let found = try await neteaseLyrics(title: title, artist: artist, duration: duration)
+            reached = true
+            if let found { return found }
+        } catch {}
+        if !reached { throw AppProblem("暂时无法连接歌词服务。") }
+        return plainFallback
+    }
+
+    private func lrclibLyrics(title: String, artist: String, album: String, duration: Double) async throws -> LyricMatch? {
         let knownArtist = artist == "未知歌手" ? "" : artist
         if !knownArtist.isEmpty, let exact = try? await exactLyrics(title: title, artist: knownArtist, album: album, duration: duration),
            exact.syncedLyrics?.isEmpty == false {
@@ -319,5 +342,85 @@ extension MusicServices {
         let (body, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONDecoder().decode(LyricMatch.self, from: body)
+    }
+}
+
+// MARK: - NetEase Cloud Music (second lyrics source)
+
+/// One song found on NetEase Cloud Music.
+struct NeteaseSong: Decodable, Identifiable {
+    struct Named: Decodable { let name: String? }
+    let id: Int
+    let name: String
+    let artists: [Named]?
+    let album: Named?
+    let duration: Int?          // milliseconds
+
+    var artistName: String { (artists ?? []).compactMap(\.name).joined(separator: " / ") }
+    var seconds: Double? { duration.map { Double($0) / 1000 } }
+}
+
+extension MusicServices {
+    /// NetEase has no official public API; these are the same addresses its web player uses.
+    /// If NetEase changes them, this source simply finds nothing and LRCLIB still works.
+    private func netease(_ path: String, _ query: [URLQueryItem]) async throws -> Data {
+        var components = URLComponents(string: "https://music.163.com" + path)!
+        components.queryItems = query
+        var request = URLRequest(url: components.url!)
+        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+                         forHTTPHeaderField: "User-Agent")
+        let (body, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw AppProblem("网易云音乐暂时不可用。") }
+        return body
+    }
+
+    func neteaseSearch(_ term: String) async throws -> [NeteaseSong] {
+        struct Response: Decodable {
+            struct Result: Decodable { let songs: [NeteaseSong]? }
+            let result: Result?
+        }
+        let body = try await netease("/api/search/get/web", [
+            URLQueryItem(name: "s", value: term), URLQueryItem(name: "type", value: "1"),
+            URLQueryItem(name: "limit", value: "20"), URLQueryItem(name: "offset", value: "0"),
+        ])
+        return (try? JSONDecoder().decode(Response.self, from: body).result?.songs) ?? []
+    }
+
+    /// The lyrics of one NetEase song, or nil when it has none (instrumental, or not collected).
+    func neteaseLyrics(id: Int) async throws -> Lyrics? {
+        struct Response: Decodable {
+            struct Text: Decodable { let lyric: String? }
+            let lrc: Text?
+        }
+        let body = try await netease("/api/song/lyric", [
+            URLQueryItem(name: "id", value: String(id)), URLQueryItem(name: "lv", value: "-1"),
+            URLQueryItem(name: "kv", value: "-1"), URLQueryItem(name: "tv", value: "-1"),
+        ])
+        guard let text = try? JSONDecoder().decode(Response.self, from: body).lrc?.lyric, !text.isEmpty else { return nil }
+        return Lyrics.parse(text, source: "网易云音乐")
+    }
+
+    /// Same rules as for LRCLIB: the title must match, the length must be close, and another singer's
+    /// song of the same name counts only when its length is (almost) the same.
+    func neteaseLyrics(title: String, artist: String, duration: Double) async throws -> Lyrics? {
+        let knownArtist = artist == "未知歌手" ? "" : artist
+        let songs = try await neteaseSearch([title, knownArtist].joined(separator: " ").trimmingCharacters(in: .whitespaces))
+        var best: (song: NeteaseSong, score: Double)?
+        for song in songs {
+            guard Self.sameName(song.name, title) else { continue }
+            if duration > 0, let length = song.seconds, abs(length - duration) > 4 { continue }
+            let artistFits = !knownArtist.isEmpty && song.artists?.contains(where: { Self.sameArtist($0.name ?? "", knownArtist) }) == true
+            if !artistFits {
+                guard duration > 0, let length = song.seconds, abs(length - duration) <= 2 else { continue }
+            }
+            var score = artistFits ? 8.0 : 0
+            if duration > 0, let length = song.seconds { score += max(0, 4 - abs(length - duration)) }
+            if best == nil || score > best!.score { best = (song, score) }
+        }
+        guard let best, var lyrics = try await neteaseLyrics(id: best.song.id) else { return nil }
+        guard !lyrics.lines.isEmpty else { return nil }     // only synced lyrics from here
+        lyrics.source = "网易云音乐 · 自动匹配"
+        return lyrics
     }
 }

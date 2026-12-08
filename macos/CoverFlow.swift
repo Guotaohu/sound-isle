@@ -482,6 +482,7 @@ struct LyricTicker: View {
 struct AlbumFlow: View {
     @ObservedObject var store: PlayerStore
     let albums: [Album]
+    @Environment(\.plannedWidth) private var plannedWidth
     @State private var showTracks = false
     @Environment(\.accessibilityReduceMotion) var motionOff
 
@@ -490,7 +491,7 @@ struct AlbumFlow: View {
         VStack(spacing: 14) {
             GeometryReader { area in
                 CoverFlowStrip(store: store, albums: albums, index: store.flowIndex,
-                               playingAlbum: store.currentAlbum?.id, coverWidth: min(area.size.width * 0.3, 230),
+                               playingAlbum: store.currentAlbum?.id, coverWidth: min((min(plannedWidth, 1240) - 44) * 0.3, 230),
                                flipped: store.flowFlipped)
                     .equatable()
                     .frame(width: area.size.width, height: area.size.height)

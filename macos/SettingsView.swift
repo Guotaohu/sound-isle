@@ -69,7 +69,7 @@ struct SettingsView: View {
                     toggle("侧边栏随封面微微变色", $sidebarTint)
                 }
                 section("联网") {
-                    toggle("自动搜索歌词", $autoLyrics, note: "没有歌词的歌，播放时自动从 LRCLIB 查找并配上；配错了可以手动重新搜索")
+                    toggle("自动搜索歌词", $autoLyrics, note: "没有歌词的歌，播放时自动从 LRCLIB 和网易云音乐查找并配上；配错了可以手动重新搜索")
                         .onChange(of: autoLyrics) { on in if on { store.findLyricsAutomatically() } }
                     divider
                     toggle("自动获取歌手照片", $photos, note: "从维基百科查找，只在打开歌手页面时进行")

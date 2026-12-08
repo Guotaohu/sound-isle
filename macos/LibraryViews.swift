@@ -29,6 +29,8 @@ struct RootView: View {
     @State private var libraryInset: CGFloat = 0
     /// The toolbar is light, so it moves together with the sliding panel (it is pushed, not jumped).
     @State private var toolbarInset: CGFloat = 0
+    /// Width of the middle column (changes only when the window is resized).
+    @State private var middleWidth: CGFloat = 900
 
     var body: some View {
         ZStack {
@@ -39,6 +41,10 @@ struct RootView: View {
                     VStack(spacing: 0) {
                         toolbar.frame(minWidth: 0).padding(.trailing, toolbarInset)
                         LibraryBrowser(store: store)
+                            // The width the library is heading for. Grids pick their columns and the cover flow its
+                            // size from this, not from the width of each animation frame, so while the lyrics panel
+                            // pushes the page aside nothing reflows or jumps: it just glides.
+                            .environment(\.plannedWidth, max(320, middleWidth - (store.lyricsPanel ? Layout.lyricsWidth + 1 : 0)))
                             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                             .clipped()
                             // Floating control bar over the library only, so it never covers the lyrics.
@@ -74,6 +80,11 @@ struct RootView: View {
                             }
                         }
                     .frame(minWidth: 0, maxWidth: .infinity)
+                    .background(GeometryReader { area in
+                        Color.clear
+                            .onAppear { middleWidth = area.size.width }
+                            .onChange(of: area.size.width) { middleWidth = $0 }
+                    })
                 }
                 // Everything starts at the very top of the window; the title bar has no text now.
                 .ignoresSafeArea(.container, edges: .top)
@@ -266,6 +277,16 @@ struct RootView: View {
 }
 
 /// The dark sidebar, with a faint breath of the playing cover's colour that fades from one song to the next.
+private struct PlannedWidthKey: EnvironmentKey { static let defaultValue: CGFloat = 900 }
+
+extension EnvironmentValues {
+    /// The width the library will have once any running layout animation is over.
+    var plannedWidth: CGFloat {
+        get { self[PlannedWidthKey.self] }
+        set { self[PlannedWidthKey.self] = newValue }
+    }
+}
+
 private struct SidebarTint: View {
     @ObservedObject var store: PlayerStore
     @AppStorage(Preference.sidebarTint) private var tinted = true
@@ -299,9 +320,15 @@ private final class DroppedFiles: @unchecked Sendable {
 struct LibraryBrowser: View {
     @ObservedObject var store: PlayerStore
     @State private var wiki: WikiSelection?
-    @State private var contentWidth: CGFloat = 900
+    @Environment(\.plannedWidth) private var plannedWidth
     @State private var openProfiles: Set<String> = []
-    private let columns = [GridItem(.adaptive(minimum: 113, maximum: 220), spacing: 16)]
+    /// A fixed number of columns for the width the page is heading to (see plannedWidth), so a grid never
+    /// changes its column count halfway through the lyrics panel animation.
+    private var columns: [GridItem] {
+        let usable = min(plannedWidth, 1240) - 44
+        let count = max(1, Int((usable + 16) / (113 + 16)))
+        return Array(repeating: GridItem(.flexible(minimum: 60, maximum: 220), spacing: 16, alignment: .top), count: count)
+    }
 
     var body: some View {
         ScrollViewReader { reader in
@@ -316,18 +343,12 @@ struct LibraryBrowser: View {
             }
             .onChange(of: store.shelf) { _ in reader.scrollTo("top") }
         }
-        .background(GeometryReader { area in
-            Color.clear
-                .onAppear { contentWidth = area.size.width }
-                .onChange(of: area.size.width) { contentWidth = $0 }
-        })
         .sheet(item: $wiki) { WikiLookup(store: store, selection: $0) }
     }
 
     @ViewBuilder private var screen: some View {
-        let term = folded(store.query)
-        if !term.isEmpty {
-            let matching = store.search(term)
+        if !folded(store.query).isEmpty {
+            let matching = store.search(store.query)
             heading("搜索结果", "\(matching.count) 首歌曲")
             songs(matching)
         } else {
@@ -470,7 +491,7 @@ struct LibraryBrowser: View {
                 VStack(alignment: .leading, spacing: 9) {
                     heading(album.name, "专辑")
                     Button(album.artist) {
-                        if let artist = store.artists.first(where: { $0.id == folded(album.artist) }) {
+                        if let artist = store.artists.first(where: { $0.id == identity(album.artist) }) {
                             store.navigate(.artist(artist.id))
                         }
                     }.buttonStyle(.plain).foregroundStyle(.secondary)
@@ -573,7 +594,7 @@ struct LibraryBrowser: View {
     private func profileCardBody(key: String, query: String, title: String, subtitle: String?, kind: String,
                                  picture: String?, info: [(String, String)]) -> some View {
         let profile = store.profiles[key]
-        let wide = contentWidth > 760
+        let wide = plannedWidth > 760
         return VStack(alignment: .leading, spacing: 16) {
             if let profile {
                 ProfileText(text: profile.extract)
@@ -666,6 +687,40 @@ struct SongActions: View {
     }
 }
 
+/// The "…" menu of a song, built on demand and shown under the mouse.
+@MainActor
+func showSongMenu(store: PlayerStore, song: Track, list: [Track]) {
+    let menu = NSMenu()
+    func item(_ title: String, _ action: @escaping () -> Void) {
+        let entry = ClosureMenuItem(title: title, action: action)
+        menu.addItem(entry)
+    }
+    item("播放") { store.play(song.id, in: list.isEmpty ? nil : list) }
+    item("下一首播放") { store.playNext([song.id]) }
+    item("添加到播放队列") { store.addToQueue([song.id]) }
+    menu.addItem(.separator())
+    item(song.favorite ? "取消收藏" : "收藏") { store.favorite(song.id) }
+    item("前往歌手") { store.navigate(.artist(song.artistID)) }
+    item("前往专辑") { store.navigate(.album(song.albumID)) }
+    menu.addItem(.separator())
+    item("歌曲信息") { store.inspected = song }
+    item("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([song.url]) }
+    guard let window = NSApp.keyWindow ?? NSApp.mainWindow, let view = window.contentView else { return }
+    let point = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    menu.popUp(positioning: nil, at: point, in: view)
+}
+
+final class ClosureMenuItem: NSMenuItem {
+    private let run: () -> Void
+    init(title: String, action: @escaping () -> Void) {
+        run = action
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError("not used") }
+    @objc private func fire() { run() }
+}
+
 /// What a song carries when it is dragged out of 声屿: the music file.
 func songDragItem(_ song: Track) -> NSItemProvider {
     // A song inside a whole-album file: hand over just that song, cut out as its own lossless file.
@@ -726,12 +781,12 @@ private struct SongRow: View {
             Text(clock(song.duration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
             Button { store.favorite(song.id) } label: { Image(systemName: song.favorite ? "heart.fill" : "heart") }
                 .buttonStyle(.borderless).help("收藏")
-            Menu { SongActions(store: store, song: song, list: list) } label: {
-                Image(systemName: "ellipsis").frame(width: 18, height: 18)
+            // A plain button that builds the menu only when clicked. (A SwiftUI Menu puts an AppKit pop-up
+            // button in every row, which made long lists and the lyrics-panel animation slow.)
+            Button { showSongMenu(store: store, song: song, list: list) } label: {
+                Image(systemName: "ellipsis").frame(width: 18, height: 18).contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .buttonStyle(.plain)
             .opacity(hovering || selected ? 1 : 0.45)
             .help("更多")
         }

@@ -103,8 +103,10 @@ struct Track: Identifiable, Codable, Hashable {
     }
     var format: String { url.pathExtension.uppercased() }
 
-    var albumID: String { folded(albumArtist) + "\u{1F}" + folded(album) }
-    var artistID: String { folded(artist) }
+    /// Grouping keys. Traditional and simplified spellings are the same singer and the same album:
+    /// "陳奕迅" and "陈奕迅" end up together.
+    var albumID: String { identity(albumArtist) + "\u{1F}" + identity(album) }
+    var artistID: String { identity(artist) }
     var searchText: String { folded([title, artist, album, albumArtist, url.lastPathComponent, format].joined(separator: " ")) }
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -113,8 +115,8 @@ struct Track: Identifiable, Codable, Hashable {
 struct Album: Identifiable {
     let id: String
     var tracks: [Track]
-    var name: String { tracks[0].album }
-    var artist: String { tracks[0].albumArtist }
+    var name: String { mostCommon(tracks.map(\.album)) }
+    var artist: String { mostCommon(tracks.map(\.albumArtist)) }
     var artwork: String? { tracks.lazy.compactMap(\.artwork).first }
     var year: String? { tracks.lazy.compactMap(\.year).first }
     var seconds: Double { tracks.reduce(0) { $0 + $1.duration } }
@@ -123,8 +125,92 @@ struct Album: Identifiable {
 struct Artist: Identifiable {
     let id: String
     var tracks: [Track]
-    var name: String { tracks[0].artist }
+    var name: String { mostCommon(tracks.map(\.artist)) }
     var artwork: String? { tracks.lazy.compactMap(\.artwork).first }
+}
+
+/// The spelling most songs use (when some say "陳奕迅" and others "陈奕迅"); the first one on a tie.
+func mostCommon(_ values: [String]) -> String {
+    guard let first = values.first else { return "" }
+    if values.allSatisfy({ $0 == first }) { return first }
+    var counts: [String: Int] = [:]
+    for value in values { counts[value, default: 0] += 1 }
+    // max(by:) keeps the last of equal elements, so walk in order and only replace on a strictly higher count.
+    var best = first
+    for value in values where counts[value]! > counts[best]! { best = value }
+    return best
+}
+
+private let simplifiedCache = NSCache<NSString, NSString>()
+private let pinyinCache = NSCache<NSString, NSArray>()
+
+private func hasHan(_ value: String) -> Bool {
+    value.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) || (0xF900...0xFAFF).contains($0.value) }
+}
+
+/// Traditional Chinese characters turned into simplified ones (cached; most names repeat).
+func simplified(_ value: String) -> String {
+    guard hasHan(value) else { return value }
+    if let known = simplifiedCache.object(forKey: value as NSString) { return known as String }
+    let result = value.applyingTransform(StringTransform(rawValue: "Hant-Hans"), reverse: false) ?? value
+    simplifiedCache.setObject(result as NSString, forKey: value as NSString)
+    return result
+}
+
+/// The key two spellings of one name share: case, accents, width and traditional / simplified ignored.
+func identity(_ value: String) -> String { folded(simplified(value)) }
+
+/// Pinyin of a name without tones or spaces, and its initials: "陈奕迅" → ("chenyixun", "cyx").
+func pinyin(_ value: String) -> (full: String, initials: String) {
+    guard hasHan(value) else {
+        let plain = folded(value).filter { $0.isLetter || $0.isNumber }
+        return (plain, "")
+    }
+    if let known = pinyinCache.object(forKey: value as NSString) as? [String], known.count == 2 { return (known[0], known[1]) }
+    let latin = (simplified(value).applyingTransform(.toLatin, reverse: false) ?? value)
+        .applyingTransform(.stripDiacritics, reverse: false) ?? value
+    let words = folded(latin).split { !$0.isLetter && !$0.isNumber }
+    let result = (words.joined(), String(words.compactMap(\.first)))
+    pinyinCache.setObject([result.0, result.1] as NSArray, forKey: value as NSString)
+    return result
+}
+
+/// What search looks at for one song: the names (simplified), and their pinyin in full and as initials.
+struct SearchKey {
+    let text: String
+    let pinyin: String
+    let initials: String
+    let signature: String
+
+    static func signature(_ track: Track) -> String {
+        [track.title, track.artist, track.album, track.albumArtist, track.path].joined(separator: "\u{1F}")
+    }
+
+    init(_ track: Track) {
+        signature = Self.signature(track)
+        text = identity(track.searchText)
+        let names = [track.title, track.artist, track.album, track.albumArtist].map(pinyin)
+        pinyin = names.map(\.full).joined(separator: "|")
+        initials = names.map(\.initials).joined(separator: "|")
+    }
+
+    /// Chinese in either script, pinyin ("chenyixun", "chen yi xun") or initials ("cyx").
+    func matches(_ query: Query) -> Bool {
+        if text.contains(query.text) { return true }
+        guard query.latin, !query.compact.isEmpty else { return false }
+        return pinyin.contains(query.compact) || (query.compact.count >= 2 && initials.contains(query.compact))
+    }
+
+    struct Query {
+        let text: String
+        let compact: String
+        let latin: Bool
+        init(_ raw: String) {
+            text = identity(raw)
+            compact = text.filter { !$0.isWhitespace }
+            latin = !compact.isEmpty && compact.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0)) }
+        }
+    }
 }
 
 struct AppProblem: LocalizedError, Identifiable {

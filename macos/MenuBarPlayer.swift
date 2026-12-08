@@ -73,40 +73,40 @@ private struct MiniPlayer: View {
     var body: some View {
         let song = store.current
         let cover = song.flatMap { store.artwork(for: $0) }
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 13) {
-                Cover(image: store.thumbnail(cover, side: 160), radius: 8)
-                    .frame(width: 64)
-                    .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
-                VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Cover(image: store.thumbnail(cover, side: 140), radius: 7)
+                    .frame(width: 52)
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(song?.title ?? "尚未选择歌曲").font(.system(size: 14, weight: .semibold)).lineLimit(1)
                     if let song {
-                        Text(song.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                        Text(song.album).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+                        Text([song.artist, song.album].joined(separator: " · "))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
+                    MiniLyric(store: store).padding(.top, 3)
                 }
                 Spacer(minLength: 0)
             }
-            MiniLyric(store: store)
             MiniProgress(store: store, playback: store.clock)
             HStack(spacing: 0) {
-                AirPlayButton().frame(width: 22, height: 22).help("选择播放设备（AirPlay）")
+                AirPlayButton().frame(width: 20, height: 20).help("选择播放设备（AirPlay）")
                 Spacer()
-                HStack(spacing: 26) {
-                    glyph("backward.fill", 15, "上一首") { store.advance(-1) }
-                    glyph(store.playing ? "pause.fill" : "play.fill", 22, store.playing ? "暂停" : "播放") { store.togglePlayback() }
+                HStack(spacing: 24) {
+                    glyph("backward.fill", 14, "上一首") { store.advance(-1) }
+                    glyph(store.playing ? "pause.fill" : "play.fill", 20, store.playing ? "暂停" : "播放") { store.togglePlayback() }
                         .disabled(song == nil)
-                    glyph("forward.fill", 15, "下一首") { store.advance(1) }
+                    glyph("forward.fill", 14, "下一首") { store.advance(1) }
                 }
                 Spacer()
                 Button(action: openWindow) {
-                    Image(systemName: "macwindow").font(.system(size: 13)).frame(width: 22, height: 22)
+                    Image(systemName: "macwindow").font(.system(size: 12.5)).frame(width: 20, height: 20)
                 }
                 .buttonStyle(PressGlyphStyle()).foregroundColor(.secondary).help("打开声屿")
             }
         }
-        .padding(18)
-        .frame(width: 320)
+        .padding(.horizontal, 16).padding(.top, 15).padding(.bottom, 12)
+        .frame(width: 300)
         .background(
             Color(red: 0.06, green: 0.055, blue: 0.05)
                 .overlay(Color.clear.artworkPalette(cover, store: store, animated: false))
@@ -125,7 +125,7 @@ private struct MiniPlayer: View {
     }
 }
 
-/// The line being sung, fading from one line to the next.
+/// The line being sung, under the song name: one line, fading from one to the next.
 private struct MiniLyric: View {
     @ObservedObject var store: PlayerStore
 
@@ -137,16 +137,17 @@ private struct MiniLyric: View {
             return text.isEmpty ? nil : text
         }()
         ZStack(alignment: .leading) {
-            Text(line ?? (store.currentLyrics == nil ? "没有歌词" : "♪"))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(.white.opacity(line == nil ? 0.4 : 0.92))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(line ?? " ")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundColor(.white.opacity(0.88))
+                .lineLimit(1)
                 .id(line ?? "")
-                .transition(.opacity.combined(with: .offset(y: 6)))
+                .transition(.opacity)
         }
-        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-        .animation(.easeOut(duration: 0.35), value: line)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 16)
+        .clipped()
+        .animation(.easeOut(duration: 0.3), value: line)
     }
 }
 
@@ -157,21 +158,19 @@ private struct MiniProgress: View {
     @State private var position: Double = 0
 
     var body: some View {
-        VStack(spacing: 4) {
+        HStack(spacing: 8) {
+            Text(clock(seeking ? position : playback.position)).frame(width: 34, alignment: .leading)
             ThinSlider(value: Binding(get: { seeking ? position : playback.position }, set: { position = $0 }),
                        range: 0...max(0.1, store.duration),
                        onEditing: { active in
                            if active { position = playback.position; seeking = true }
                            else { store.seek(position); seeking = false }
                        })
+                .frame(height: 14)
                 .disabled(store.duration <= 0)
-            HStack {
-                Text(clock(seeking ? position : playback.position))
-                Spacer()
-                Text(clock(store.duration))
-            }
-            .font(.system(size: 10.5).monospacedDigit())
-            .foregroundStyle(.secondary)
+            Text(clock(store.duration)).frame(width: 34, alignment: .trailing)
         }
+        .font(.system(size: 10.5).monospacedDigit())
+        .foregroundStyle(.secondary)
     }
 }

@@ -369,6 +369,8 @@ struct LyricsLookup: View {
     @Environment(\.dismiss) var dismiss
     @State private var query: String
     @State private var matches: [LyricMatch] = []
+    @State private var netease: [NeteaseSong] = []
+    @State private var loadingNetease: Int?
     @State private var problem: String?
     @State private var waiting = false
     @State private var request: Task<Void, Never>?
@@ -388,7 +390,44 @@ struct LyricsLookup: View {
             }
             if waiting { ProgressView().controlSize(.small) }
             if let problem { Text(problem).foregroundStyle(.secondary) }
-            List(matches) { item in
+            List {
+                if !matches.isEmpty {
+                    Section("LRCLIB") { ForEach(matches) { lrclibRow($0) } }
+                }
+                if !netease.isEmpty {
+                    Section("网易云音乐") { ForEach(netease) { neteaseRow($0) } }
+                }
+            }
+            Text("仅将搜索词发送给 LRCLIB 和网易云音乐。").foregroundStyle(.secondary).font(.caption)
+        }
+        .padding(18).frame(width: 540, height: 470)
+        .onAppear { search() }.onDisappear { request?.cancel() }
+    }
+
+    private func neteaseRow(_ song: NeteaseSong) -> some View {
+        Button {
+            loadingNetease = song.id
+            Task {
+                let lyrics = try? await MusicServices.shared.neteaseLyrics(id: song.id)
+                loadingNetease = nil
+                if let lyrics { store.setLyrics(lyrics, for: track.id); dismiss() }
+                else { problem = "这首歌在网易云音乐上没有歌词。" }
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(song.name)
+                    Text([song.artistName, song.album?.name ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .foregroundStyle(.secondary).font(.caption)
+                }
+                Spacer()
+                if loadingNetease == song.id { ProgressView().controlSize(.small) }
+                if let seconds = song.seconds { Text(clock(seconds)).font(.caption.monospacedDigit()) }
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private func lrclibRow(_ item: LyricMatch) -> some View {
                 Button {
                     if let lyrics = item.lyrics { store.setLyrics(lyrics, for: track.id); dismiss() }
                 } label: {
@@ -404,11 +443,6 @@ struct LyricsLookup: View {
                         if let duration = item.duration { Text(clock(duration)).font(.caption.monospacedDigit()) }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-            }
-            Text("仅将搜索词发送给 LRCLIB。").foregroundStyle(.secondary).font(.caption)
-        }
-        .padding(18).frame(width: 540, height: 430)
-        .onAppear { search() }.onDisappear { request?.cancel() }
     }
 
     private func search() {
@@ -418,23 +452,29 @@ struct LyricsLookup: View {
         waiting = true
         problem = nil
         matches = []
+        netease = []
         request = Task {
+            async let fromNetease = try? MusicServices.shared.neteaseSearch(term)
             do {
                 let found = try await MusicServices.shared.searchLyrics(term)
                 guard !Task.isCancelled else { return }
                 func score(_ item: LyricMatch) -> Double {
                     var total = item.syncedLyrics?.isEmpty == false ? 8.0 : 0
-                    if folded(item.trackName) == folded(track.title) { total += 12 }
-                    if folded(item.artistName) == folded(track.artist) { total += 8 }
+                    if identity(item.trackName) == identity(track.title) { total += 12 }
+                    if identity(item.artistName) == identity(track.artist) { total += 8 }
                     if let duration = item.duration, track.duration > 0 { total += max(0, 7 - abs(duration - track.duration)) }
                     return total
                 }
                 matches = found.sorted { score($0) > score($1) }
-                if matches.isEmpty { problem = "没有匹配的歌词，可以换个关键词。" }
             } catch {
                 guard !Task.isCancelled else { return }
                 problem = error.localizedDescription
             }
+            let others = await fromNetease ?? []
+            guard !Task.isCancelled else { return }
+            netease = others
+            if matches.isEmpty && netease.isEmpty { problem = "没有匹配的歌词，可以换个关键词。" }
+            else if !matches.isEmpty || !netease.isEmpty { problem = nil }
             waiting = false
         }
     }
