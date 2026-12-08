@@ -93,7 +93,7 @@ private struct MiniPlayer: View {
                 }
                 Spacer(minLength: 0)
             }
-            // The line being sung gets the full width of the player, and wraps to a second line if it is long.
+            // The line being sung gets the full width of the player.
             // Songs without timed lyrics show no lyric row at all.
             if let lyrics = store.currentLyrics, !lyrics.lines.isEmpty {
                 MiniLyric(store: store)
@@ -151,12 +151,15 @@ private struct MiniLyric: View {
             Text(line ?? "♪")
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundColor(.white.opacity(line == nil ? 0.4 : 0.9))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
+                // A long line shrinks a little to fit instead of being cut off with "…"; the row keeps one
+                // fixed height, so the pop-over never changes size from one line to the next.
+                .minimumScaleFactor(0.6)
                 .id(line ?? "")
                 .transition(.opacity)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 20)
         .animation(.easeOut(duration: 0.3), value: line)
     }
 }
