@@ -6,6 +6,10 @@ name: Build native Mac app
 on:
   push:
     branches: [native-player, main]
+    paths-ignore:
+      - "android/**"
+      - ".github/workflows/android.yml"
+      - ".github/android-release-notes.md"
   workflow_dispatch:
 
 permissions:
