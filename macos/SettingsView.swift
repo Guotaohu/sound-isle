@@ -12,10 +12,10 @@ enum Preference {
     static let discInertia = "discInertia"                  // Bool, true
     static let pauseDim = "pauseDim"                        // Bool, true
     static let sidebarTint = "sidebarTint"                  // Bool, true
-    static let turntable = "turntable"                      // Bool, false: immersive lyrics show a record player
     static let menuBarPlayer = "menuBarPlayer"              // Bool, true
+    static let albumYearsOnline = "albumYearsOnline"        // Bool, true
 
-    static func flag(_ key: String) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? (key != turntable) }
+    static func flag(_ key: String) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 }
 
 /// The 设置 window (声屿 → 设置…, ⌘,).
@@ -30,10 +30,10 @@ struct SettingsView: View {
     @AppStorage(Preference.immersiveLyricSize) private var immersiveSize = 34.0
     @AppStorage(Preference.flowingBackground) private var flowing = true
     @AppStorage(Preference.artistPhotosOnline) private var photos = true
+    @AppStorage(Preference.albumYearsOnline) private var years = true
     @AppStorage(Preference.discInertia) private var inertia = true
     @AppStorage(Preference.pauseDim) private var pauseDim = true
     @AppStorage(Preference.sidebarTint) private var sidebarTint = true
-    @AppStorage(Preference.turntable) private var turntable = false
     @AppStorage(Preference.menuBarPlayer) private var menuBar = true
 
     private var version: String {
@@ -58,16 +58,6 @@ struct SettingsView: View {
                 section("外观") {
                     toggle("沉浸歌词的背景缓慢流动", $flowing, note: "关掉后背景保持静止，更省电")
                     divider
-                    row {
-                        label("沉浸歌词左边显示")
-                        Spacer()
-                        Picker("", selection: $turntable) {
-                            Text("封面").tag(false)
-                            Text("唱机").tag(true)
-                        }
-                        .pickerStyle(.segmented).labelsHidden().frame(width: 130)
-                    }
-                    divider
                     toggle("暂停时画面沉下去", $pauseDim, note: "暂停后沉浸歌词的背景慢慢变暗、颜色变淡、流动放慢")
                         .onChange(of: pauseDim) { _ in store.motionChanged() }
                     divider
@@ -78,6 +68,9 @@ struct SettingsView: View {
                 }
                 section("联网") {
                     toggle("自动获取歌手照片", $photos, note: "从维基百科查找，只在打开歌手页面时进行")
+                    divider
+                    toggle("自动补全专辑年份", $years, note: "音乐文件里没写年份的专辑，从 iTunes 和 MusicBrainz 查找；只记在声屿里，不改动音乐文件")
+                        .onChange(of: years) { on in if on { store.retryAlbumYears() } }
                     divider
                     row {
                         label("重新获取歌手照片", note: "照片不对时，可以清除后重新查找")

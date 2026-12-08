@@ -162,3 +162,102 @@ actor MusicServices {
         return WikiProfile(title: page.title, extract: extract, link: link)
     }
 }
+
+// MARK: - Album years
+
+extension MusicServices {
+    /// The year an album first came out, for albums whose files carry no year.
+    /// Looks in the iTunes catalogue first (good for Chinese pop), then MusicBrainz. Only names that really
+    /// match count: the album title must match and, when known, the artist too. Returns nil when unsure;
+    /// throws only when the network itself failed, so the album can be tried again later.
+    func albumYear(album: String, artist: String) async throws -> Int? {
+        let han = (album + artist).range(of: "\\p{Han}", options: .regularExpression) != nil
+        var reached = false
+        for country in han ? ["tw", "cn"] : ["us"] {
+            if let result = try? await iTunesYear(album: album, artist: artist, country: country) {
+                reached = true
+                if let year = result { return year }
+            }
+        }
+        if let result = try? await musicBrainzYear(album: album, artist: artist) {
+            reached = true
+            if let year = result { return year }
+        }
+        if !reached { throw AppProblem("暂时无法联网查询专辑年份。") }
+        return nil
+    }
+
+    /// Folded for comparison, with traditional characters turned into simplified ones,
+    /// and edition notes dropped: "逆光 (Deluxe Edition)" and "逆光 - EP" both become "逆光".
+    static func comparable(_ value: String) -> String {
+        var text = value.applyingTransform(StringTransform(rawValue: "Hant-Hans"), reverse: false) ?? value
+        for pattern in [#"\s*[\(\[（【].*?[\)\]）】]"#, #"\s+-\s+(EP|Single)$"#] {
+            text = text.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        return folded(text)
+    }
+
+    static func sameName(_ found: String, _ wanted: String) -> Bool {
+        let a = comparable(found), b = comparable(wanted)
+        return !a.isEmpty && !b.isEmpty && a == b
+    }
+
+    static func sameArtist(_ found: String, _ wanted: String) -> Bool {
+        let a = comparable(found), b = comparable(wanted)
+        if b.isEmpty || wanted == "未知歌手" { return true }
+        return a == b || (a.count >= 2 && b.count >= 2 && (a.contains(b) || b.contains(a)))
+    }
+
+    private func iTunesYear(album: String, artist: String, country: String) async throws -> Int? {
+        struct Response: Decodable {
+            struct Item: Decodable { let collectionName: String?; let artistName: String?; let releaseDate: String? }
+            let results: [Item]
+        }
+        var components = URLComponents(string: "https://itunes.apple.com/search")!
+        let term = artist == "未知歌手" ? album : "\(artist) \(album)"
+        components.queryItems = [URLQueryItem(name: "term", value: term), URLQueryItem(name: "entity", value: "album"),
+                                 URLQueryItem(name: "limit", value: "25"), URLQueryItem(name: "country", value: country)]
+        let (body, response) = try await session.data(from: components.url!)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw AppProblem("iTunes 暂时不可用。") }
+        let items = (try? JSONDecoder().decode(Response.self, from: body).results) ?? []
+        let years = items.filter {
+            Self.sameName($0.collectionName ?? "", album) && Self.sameArtist($0.artistName ?? "", artist)
+        }.compactMap { $0.releaseDate.flatMap { Int($0.prefix(4)) } }
+        return years.min()
+    }
+
+    private func musicBrainzYear(album: String, artist: String) async throws -> Int? {
+        struct Response: Decodable {
+            struct Group: Decodable {
+                struct Credit: Decodable { let name: String? }
+                let title: String
+                let score: Int?
+                let firstReleaseDate: String?
+                let artistCredit: [Credit]?
+                enum CodingKeys: String, CodingKey {
+                    case title, score
+                    case firstReleaseDate = "first-release-date"
+                    case artistCredit = "artist-credit"
+                }
+            }
+            let releaseGroups: [Group]?
+            enum CodingKeys: String, CodingKey { case releaseGroups = "release-groups" }
+        }
+        func escaped(_ value: String) -> String { value.replacingOccurrences(of: "\"", with: "") }
+        var query = "releasegroup:\"\(escaped(album))\""
+        if artist != "未知歌手" { query += " AND artist:\"\(escaped(artist))\"" }
+        var components = URLComponents(string: "https://musicbrainz.org/ws/2/release-group/")!
+        components.queryItems = [URLQueryItem(name: "query", value: query), URLQueryItem(name: "fmt", value: "json"),
+                                 URLQueryItem(name: "limit", value: "10")]
+        var request = URLRequest(url: components.url!)
+        request.setValue("SoundIsle/2.0 (https://github.com/Guotaohu/sound-isle)", forHTTPHeaderField: "User-Agent")
+        let (body, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw AppProblem("MusicBrainz 暂时不可用。") }
+        let groups = (try? JSONDecoder().decode(Response.self, from: body).releaseGroups) ?? []
+        let years = groups.filter { group in
+            (group.score ?? 0) >= 80 && Self.sameName(group.title, album) &&
+                (group.artistCredit ?? []).contains { Self.sameArtist($0.name ?? "", artist) || artist == "未知歌手" }
+        }.compactMap { $0.firstReleaseDate.flatMap { Int($0.prefix(4)) } }
+        return years.min()
+    }
+}

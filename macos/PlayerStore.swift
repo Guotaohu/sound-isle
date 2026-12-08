@@ -117,6 +117,9 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private let images = NSCache<NSString, NSImage>()
     private var photoQueue: [(id: String, name: String)] = []
     private var photoWorker: Task<Void, Never>?
+    /// Albums whose year was looked up online already (found or not), so each is asked about only once.
+    private var yearTried = Set(UserDefaults.standard.stringArray(forKey: "albumYearTried") ?? [])
+    private var yearWorker: Task<Void, Never>?
 
     var current: Track? { currentID.flatMap { byID[$0] } }
     var currentLyrics: Lyrics? { current?.lyrics }
@@ -149,6 +152,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         refreshAvailabilityLater()
         watchDrives()
         repairGarbledNames()
+        lookUpMissingYears()
         if Preference.flag(Preference.resumeLastTrack),
            let value = UserDefaults.standard.string(forKey: "currentTrack"), let id = UUID(uuidString: value), byID[id] != nil {
             currentID = id
@@ -381,7 +385,52 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             save()
             refreshAvailability()
             importing = nil
+            lookUpMissingYears()
         }
+    }
+
+    /// Albums without a year: ask iTunes / MusicBrainz, quietly in the background, a few seconds apart.
+    /// The year found is written into the library (not into the music files).
+    func lookUpMissingYears() {
+        guard yearWorker == nil, Preference.flag(Preference.albumYearsOnline), safeToWrite else { return }
+        let wanted = albums.filter { $0.releaseYear == nil && !yearTried.contains($0.id) && $0.name != "未标注专辑" }
+            .map { (id: $0.id, name: $0.name, artist: $0.artist) }
+        guard !wanted.isEmpty else { return }
+        yearWorker = Task { [weak self] in
+            for album in wanted {
+                guard let self, !Task.isCancelled, Preference.flag(Preference.albumYearsOnline) else { break }
+                do {
+                    let year = try await MusicServices.shared.albumYear(album: album.name, artist: album.artist)
+                    self.yearTried.insert(album.id)
+                    UserDefaults.standard.set(Array(self.yearTried), forKey: "albumYearTried")
+                    if let year { self.setYear(year, forAlbum: album.id) }
+                } catch {
+                    break   // offline: try the rest another time
+                }
+                try? await Task.sleep(nanoseconds: 7_000_000_000)   // iTunes allows about 20 searches a minute
+            }
+            self?.yearWorker = nil
+        }
+    }
+
+    private func setYear(_ year: Int, forAlbum id: String) {
+        var changed = false
+        for index in tracks.indices where tracks[index].albumID == id && tracks[index].year == nil {
+            tracks[index].year = String(year)
+            changed = true
+        }
+        guard changed else { return }
+        reindex()
+        save()
+    }
+
+    /// Forget which albums were looked up, and look again.
+    func retryAlbumYears() {
+        yearWorker?.cancel()
+        yearWorker = nil
+        yearTried = []
+        UserDefaults.standard.removeObject(forKey: "albumYearTried")
+        lookUpMissingYears()
     }
 
     func setLyrics(_ value: Lyrics, for id: UUID) {
