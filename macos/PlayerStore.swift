@@ -102,6 +102,12 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private var byID: [UUID: Track] = [:]
     private var originalQueue: [UUID] = []
+    /// The part of the open audio file that is the current song (all of it, except for album files with a CUE sheet).
+    private var segmentStart: Double = 0
+    private var segmentEnd: Double?
+    /// The file the open player reads, so the next song in the same album file continues without reloading.
+    private var audioSource: String?
+    private var boundary: Timer?
     private var audio: AVAudioPlayer?
     private var conversion: Conversion?
     private var tempAudio: URL?
@@ -304,9 +310,18 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard safeToWrite else { problem = AppProblem("请先恢复音乐库资料，再导入新歌曲。"); return }
         importing = "正在读取音乐文件…"
         let known = Set(tracks.map(\.path))
+        // Album files already split into songs; a file imported whole before (as one long song) can still be split.
+        let split = Set(tracks.filter { $0.start != nil }.map(\.path))
         Task { [weak self] in
-            let files = await Task.detached(priority: .userInitiated) { Media.files(urls).filter { !known.contains($0.path) } }.value
+            enum Job: Sendable { case file(URL), sheet(CueImport) }
+            let jobs: [Job] = await Task.detached(priority: .userInitiated) {
+                let plans = CueImport.plan(Media.cueSheets(urls)).filter { !split.contains($0.audio.path) }
+                let covered = Set(plans.map(\.audio.path))
+                let files = Media.files(urls).filter { !known.contains($0.path) && !covered.contains($0.path) }
+                return files.map { Job.file($0) } + plans.map { Job.sheet($0) }
+            }.value
             guard let self else { return }
+            let files = jobs
             if files.isEmpty {
                 importing = nil
                 problem = AppProblem("没有找到新的音乐文件。")
@@ -314,13 +329,27 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             // Several songs at once (tags, covers and audio details are read in parallel), kept in folder order.
             importing = "正在导入 0 / \(files.count)"
-            let newTracks: [Track] = await withTaskGroup(of: (Int, Track).self) { group in
-                var found = [Track?](repeating: nil, count: files.count)
+            let newTracks: [Track] = await withTaskGroup(of: (Int, [Track]).self) { group in
+                var found = [[Track]?](repeating: nil, count: files.count)
                 var next = 0, done = 0
                 func start() {
                     let index = next
                     next += 1
-                    group.addTask(priority: .userInitiated) { (index, await Media.inspect(files[index])) }
+                    let job = files[index]
+                    group.addTask(priority: .userInitiated) {
+                        switch job {
+                        case let .sheet(plan):
+                            return (index, plan.tracks(from: await Media.inspect(plan.audio)))
+                        case let .file(url):
+                            let song = await Media.inspect(url)
+                            // A long file may carry its own CUE sheet inside: split it into songs.
+                            if song.duration > 600, let text = Media.embeddedCueSheet(url),
+                               let plan = CueImport.embedded(text, audio: url) {
+                                return (index, plan.tracks(from: song))
+                            }
+                            return (index, [song])
+                        }
+                    }
                 }
                 for _ in 0..<min(6, files.count) { start() }
                 while let (index, track) = await group.next() {
@@ -329,7 +358,18 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     self.importing = "正在导入 \(done) / \(files.count)"
                     if next < files.count { start() }
                 }
-                return found.compactMap { $0 }
+                return found.compactMap { $0 }.flatMap { $0 }
+            }
+            // A whole-album file that was imported earlier as one long song is replaced by its songs.
+            let splitNow = Set(newTracks.filter { $0.start != nil }.map(\.path))
+            if !splitNow.isEmpty {
+                let replaced = Set(tracks.filter { $0.start == nil && splitNow.contains($0.path) }.map(\.id))
+                if !replaced.isEmpty {
+                    tracks.removeAll { replaced.contains($0.id) }
+                    queue.removeAll { replaced.contains($0) }
+                    originalQueue.removeAll { replaced.contains($0) }
+                    if let id = currentID, replaced.contains(id) { releaseAudio(); currentID = nil }
+                }
             }
             tracks.append(contentsOf: newTracks)
             reindex()
@@ -599,7 +639,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     /// Songs imported before 2.0.2 may show "????" instead of Chinese names. Read their tags again.
     private func repairGarbledNames() {
-        let broken = tracks.filter {
+        let broken = tracks.filter { $0.start == nil }.filter {
             Media.looksBroken($0.title) || Media.looksBroken($0.artist) || Media.looksBroken($0.album) || Media.looksBroken($0.albumArtist)
         }
         guard !broken.isEmpty, safeToWrite else { return }
@@ -635,7 +675,10 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         tracks.removeAll { $0.id == id }
         originalQueue.removeAll { $0 == id }
         queue.removeAll { $0 == id }
-        if let art = track.artwork { try? FileManager.default.removeItem(at: LibraryDisk.artwork.appendingPathComponent(art)) }
+        // Songs from one album file share their cover: keep it while any of them is still in the library.
+        if let art = track.artwork, !tracks.contains(where: { $0.artwork == art }) {
+            try? FileManager.default.removeItem(at: LibraryDisk.artwork.appendingPathComponent(art))
+        }
         reindex()
         save()
     }
@@ -725,10 +768,11 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if let audio {
             if audio.isPlaying { audio.pause(); playing = false }
             else {
-                if position >= duration - 0.05 { audio.currentTime = 0 }
+                if position >= duration - 0.05 { audio.currentTime = segmentStart }
                 playing = audio.play()
             }
-            position = audio.currentTime
+            position = max(0, audio.currentTime - segmentStart)
+            scheduleBoundary()
             nowPlaying()
         } else if let track = current ?? tracks.first {
             open(track, at: position, autoplay: true)
@@ -738,8 +782,9 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func seek(_ second: Double) {
         let target = max(0, min(duration, second))
         if let audio {
-            audio.currentTime = target
+            audio.currentTime = segmentStart + target
             position = target
+            scheduleBoundary()
             nowPlaying()
         } else if let track = current { open(track, at: target, autoplay: false) }
     }
@@ -777,6 +822,11 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         conversion = nil
         audio?.stop()
         audio = nil
+        audioSource = nil
+        boundary?.invalidate()
+        boundary = nil
+        segmentStart = 0
+        segmentEnd = nil
         if let tempAudio { try? FileManager.default.removeItem(at: tempAudio) }
         tempAudio = nil
         playing = false
@@ -785,6 +835,21 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func open(_ track: Track, at start: Double, autoplay: Bool) {
+        // Another song from the album file that is already open: move within it instead of reloading.
+        // When it is simply the next song, the music runs straight on — no gap, nothing re-decoded.
+        if let audio, !loadingAudio, audioSource == track.path {
+            currentID = track.id
+            UserDefaults.standard.set(track.id.uuidString, forKey: "currentTrack")
+            applySegment(track, fileLength: audio.duration)
+            let target = segmentStart + min(max(0, start), duration)
+            let runningOn = start == 0 && audio.isPlaying && abs(audio.currentTime - target) < 0.35
+            if !runningOn { audio.currentTime = target }
+            position = max(0, audio.currentTime - segmentStart)
+            if autoplay, !audio.isPlaying { playing = audio.play() }
+            scheduleBoundary()
+            nowPlaying(includeArtwork: true)
+            return
+        }
         releaseAudio()
         currentID = track.id
         duration = track.duration
@@ -799,7 +864,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         if let player = try? AVAudioPlayer(contentsOf: track.url), player.prepareToPlay() {
-            install(player, start: start, autoplay: autoplay)
+            install(player, for: track, start: start, autoplay: autoplay)
             return
         }
         let job = Conversion()
@@ -821,7 +886,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 do {
                     let player = try AVAudioPlayer(contentsOf: file)
                     tempAudio = file
-                    install(player, start: start, autoplay: autoplay)
+                    install(player, for: track, start: start, autoplay: autoplay)
                 } catch {
                     try? FileManager.default.removeItem(at: file)
                     problem = AppProblem("解码后的音乐无法播放。")
@@ -832,27 +897,63 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func install(_ player: AVAudioPlayer, start: Double, autoplay: Bool) {
+    private func install(_ player: AVAudioPlayer, for track: Track, start: Double, autoplay: Bool) {
         audio = player
+        audioSource = track.path
         player.delegate = self
         player.volume = Float(volume)
-        duration = player.duration
+        applySegment(track, fileLength: player.duration)
         position = min(duration, max(0, start))
-        player.currentTime = position
+        player.currentTime = segmentStart + position
         playing = autoplay && player.play()
+        scheduleBoundary()
         nowPlaying(includeArtwork: true)
+    }
+
+    /// Which part of the file is this song. An ordinary song is the whole file.
+    private func applySegment(_ track: Track, fileLength: Double) {
+        segmentStart = min(track.start ?? 0, max(0, fileLength - 0.1))
+        segmentEnd = track.end.map { min($0, fileLength) }
+        duration = max(0.1, (segmentEnd ?? fileLength) - segmentStart)
+    }
+
+    /// A song inside an album file has no "file finished" of its own: wake up exactly where it ends.
+    private func scheduleBoundary() {
+        boundary?.invalidate()
+        boundary = nil
+        guard let audio, audio.isPlaying, let end = segmentEnd else { return }
+        let remaining = max(0.01, (end - audio.currentTime) / Double(max(audio.rate, 0.25)))
+        boundary = Timer.scheduledTimer(withTimeInterval: remaining, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.segmentFinished() }
+        }
+    }
+
+    private func segmentFinished() {
+        guard let audio, audio.isPlaying, let end = segmentEnd else { return }
+        if audio.currentTime < end - 0.03 { scheduleBoundary(); return }
+        boundary = nil
+        let before = currentID
+        advance(1, automatically: true)
+        // Nothing comes next: stop at the end of this song instead of running into the following one.
+        if currentID == before, repeatMode != .track, self.audio === audio {
+            audio.pause()
+            playing = false
+            position = duration
+            nowPlaying()
+        }
     }
 
     private func tick() {
         guard let audio, audio.isPlaying else { return }
-        position = audio.currentTime
+        position = max(0, audio.currentTime - segmentStart)
+        if let end = segmentEnd, audio.currentTime >= end { segmentFinished() }
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
             guard let self, self.audio === player else { return }
             self.playing = false
-            self.position = flag ? self.duration : player.currentTime
+            self.position = flag ? self.duration : max(0, player.currentTime - self.segmentStart)
             self.nowPlaying()
             if flag { self.advance(1, automatically: true) }
         }

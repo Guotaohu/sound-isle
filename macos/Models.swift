@@ -91,6 +91,9 @@ struct Track: Identifiable, Codable, Hashable {
     var added = Date()
     var favorite = false
     var lyrics: Lyrics? = nil
+    /// For a song inside a whole-album file (CUE sheet): where it starts and ends in that file, in seconds.
+    var start: Double? = nil
+    var end: Double? = nil
 
     var url: URL { URL(fileURLWithPath: path) }
     /// Name of the USB stick or external disk the song is on, if any (/Volumes/<name>/…).
@@ -99,6 +102,7 @@ struct Track: Identifiable, Codable, Hashable {
         return parts.count > 2 && parts[1] == "Volumes" ? parts[2] : nil
     }
     var format: String { url.pathExtension.uppercased() }
+
     var albumID: String { folded(albumArtist) + "\u{1F}" + folded(album) }
     var artistID: String { folded(artist) }
     var searchText: String { folded([title, artist, album, albumArtist, url.lastPathComponent, format].joined(separator: " ")) }

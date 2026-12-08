@@ -47,6 +47,40 @@ enum Media {
         return output.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
+    /// CUE sheets among the selections: in chosen folders, chosen directly, or next to a chosen audio file.
+    static func cueSheets(_ selections: [URL]) -> [URL] {
+        let fm = FileManager.default
+        var found = Set<String>()
+        var output: [URL] = []
+        func insert(_ url: URL) {
+            let file = url.resolvingSymlinksInPath().standardizedFileURL
+            guard file.pathExtension.lowercased() == "cue", fm.fileExists(atPath: file.path),
+                  found.insert(file.path).inserted else { return }
+            output.append(file)
+        }
+        for item in selections {
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: item.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                let walker = fm.enumerator(at: item, includingPropertiesForKeys: nil,
+                    options: [.skipsHiddenFiles, .skipsPackageDescendants])
+                if let walker { for case let file as URL in walker where file.pathExtension.lowercased() == "cue" { insert(file) } }
+            } else if item.pathExtension.lowercased() == "cue" {
+                insert(item)
+            } else if extensions.contains(item.pathExtension.lowercased()) {
+                // "专辑.flac" chosen on its own: use "专辑.cue" beside it, if there is one.
+                insert(item.deletingPathExtension().appendingPathExtension("cue"))
+                insert(item.appendingPathExtension("cue"))
+            }
+        }
+        return output.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+    }
+
+    /// A CUE sheet stored inside the audio file itself (common in FLAC and APE album rips).
+    static func embeddedCueSheet(_ url: URL) -> String? {
+        guard let tags = probe(url)?.format?.tags else { return nil }
+        return tags.first { $0.key.lowercased() == "cuesheet" }?.value
+    }
+
     private struct Probe: Decodable {
         struct Format: Decodable {
             let duration: String?
@@ -209,11 +243,7 @@ enum Media {
             image = run(ffmpeg, ["-v", "error", "-protocol_whitelist", "file,pipe", "-i", url.path,
                 "-map", "0:v:0", "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-"])
         }
-        if image == nil,
-           let file = companions.first(where: {
-               ["jpg", "jpeg", "png", "webp"].contains($0.pathExtension.lowercased()) &&
-               [folded(filename), "cover", "folder", "front", "封面"].contains(folded($0.deletingPathExtension().lastPathComponent))
-           }) {
+        if image == nil, let file = folderCover(companions, song: filename) {
             image = try? Data(contentsOf: file)
         }
         if let image, image.count <= 32 * 1024 * 1024, let bitmap = NSBitmapImageRep(data: image),
@@ -224,6 +254,22 @@ enum Media {
             }
         }
         return track
+    }
+
+    /// The front cover among the pictures in a song's folder. "专辑 封面.jpg", "cover.jpg", "folder.jpg"
+    /// and "front.jpg" all count; the back, the disc and booklet pages ("封底", "CD", "back") do not.
+    static func folderCover(_ files: [URL], song: String) -> URL? {
+        let pictures = files.filter { ["jpg", "jpeg", "png", "webp"].contains($0.pathExtension.lowercased()) }
+        func score(_ url: URL) -> Int {
+            let name = folded(url.deletingPathExtension().lastPathComponent)
+            if name == folded(song) { return 100 }
+            if ["cover", "folder", "front", "封面", "正面", "albumart", "albumartlarge"].contains(name) { return 90 }
+            let back = ["封底", "背面", "back", "inlay", "inside", "booklet", "内页", "tray", "disc", "cd", "碟"]
+            if back.contains(where: { name.contains($0) }) { return 0 }
+            if ["封面", "cover", "front", "folder", "正面"].contains(where: { name.contains($0) }) { return 80 }
+            return pictures.count == 1 ? 50 : 0
+        }
+        return pictures.map { ($0, score($0)) }.filter { $0.1 > 0 }.max { $0.1 < $1.1 }?.0
     }
 
     static func convert(_ url: URL, with work: Conversion) throws -> URL {

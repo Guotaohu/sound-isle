@@ -48,6 +48,8 @@ jobs:
         run: |
           xcrun swiftc -swift-version 5 macos/Models.swift tests/LyricsSmoke.swift -o "$RUNNER_TEMP/sound-isle-tests"
           "$RUNNER_TEMP/sound-isle-tests"
+          xcrun swiftc -swift-version 5 -parse-as-library macos/Models.swift macos/CueSheet.swift tests/CueSmoke.swift -o "$RUNNER_TEMP/sound-isle-cue-tests"
+          "$RUNNER_TEMP/sound-isle-cue-tests"
           binary="dist/声屿.app/Contents/MacOS/SoundIsle"
           otool -L "$binary" | grep Sparkle
           if otool -L "$binary" | grep -q WebKit; then exit 1; fi
