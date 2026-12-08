@@ -69,7 +69,7 @@ tap "^播放\|"
 shot 07-playing 4
 tap "^遇见\|"
 sleep 2
-tap "遇见"   # the mini player
+tap "^\|迷你播放器$"
 shot 08-now-playing 3
 tap "^\|歌词$"
 shot 09-lyrics 5
