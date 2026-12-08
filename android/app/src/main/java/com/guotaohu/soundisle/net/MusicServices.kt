@@ -31,9 +31,6 @@ data class LyricCandidate(
     val neteaseId: Long? = null,
 )
 
-/** A release of the Android app on GitHub. */
-data class AppRelease(val version: String, val page: String, val apk: String?)
-
 /**
  * Online lookups, with the same matching rules as the Mac app (macos/Services.swift):
  * a result counts only when the title matches and the length is close, so a song is rather left
@@ -282,38 +279,5 @@ object MusicServices {
             g.optInt("score") >= 80 && TextKeys.sameName(g.optString("title"), album) &&
                 (artist == UNKNOWN_ARTIST || names.any { TextKeys.sameArtist(it, artist) })
         }.mapNotNull { it.optString("first-release-date").take(4).toIntOrNull() }.minOrNull()
-    }
-
-    // MARK: Updates
-
-    /** The newest published Android release, or null if there is none yet. */
-    suspend fun latestAndroidRelease(): AppRelease? {
-        val (status, body) = get("https://api.github.com/repos/Guotaohu/sound-isle/releases?per_page=30",
-            mapOf("Accept" to "application/vnd.github+json"))
-        if (status != 200) throw Unreachable("暂时无法检查更新。")
-        val releases = JSONArray(body)
-        for (i in 0 until releases.length()) {
-            val r = releases.getJSONObject(i)
-            val tag = r.optString("tag_name")
-            if (!tag.startsWith("android-v") || r.optBoolean("draft") || r.optBoolean("prerelease")) continue
-            val assets = r.optJSONArray("assets")
-            val apk = assets?.let { a ->
-                (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optString("name").endsWith(".apk") }
-                    ?.optString("browser_download_url")
-            }
-            return AppRelease(tag.removePrefix("android-v"), r.optString("html_url"), apk)
-        }
-        return null
-    }
-
-    fun isNewer(candidate: String, current: String): Boolean {
-        val a = candidate.split(".").map { it.toIntOrNull() ?: 0 }
-        val b = current.split(".").map { it.toIntOrNull() ?: 0 }
-        for (i in 0 until max(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
-            if (x != y) return x > y
-        }
-        return false
     }
 }

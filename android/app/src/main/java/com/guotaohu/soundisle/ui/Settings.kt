@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,9 +57,6 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
     val folders by Library.folders.collectAsState()
     val snapshot by Library.snapshot.collectAsState()
     val scan by Library.scan.collectAsState()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var updateNote by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         BackBar(nav, "设置")
@@ -105,25 +103,8 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
                     if (it) Library.findYears(retryMissing = true)
                 }
             }
-            Group("更新") {
-                Toggle("自动检查更新", "checkUpdates", Prefs.checkUpdates, "每天检查一次，有新版本会提示你")
-                Line()
-                Action("当前版本 ${BuildConfig.VERSION_NAME} · 立即检查更新", null) {
-                    updateNote = "正在检查…"
-                    scope.launch {
-                        updateNote = try {
-                            val release = MusicServices.latestAndroidRelease()
-                            if (release != null && MusicServices.isNewer(release.version, BuildConfig.VERSION_NAME)) {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.apk ?: release.page)))
-                                "有新版本 ${release.version}，正在打开下载"
-                            } else "已经是最新版本"
-                        } catch (_: MusicServices.Unreachable) {
-                            "暂时无法检查更新"
-                        }
-                    }
-                }
-                updateNote?.let { Note(it) }
-            }
+            Text("声屿 ${BuildConfig.VERSION_NAME}", color = Palette.tertiary, fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth().padding(top = 24.dp), textAlign = TextAlign.Center)
             Spacer(Modifier.height(140.dp))
         }
     }

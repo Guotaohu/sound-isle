@@ -21,7 +21,6 @@ object Prefs {
         coverFlowFlip.value = store.getBoolean("coverFlowFlip", true)
         autoLyrics.value = store.getBoolean("autoLyrics", true)
         albumYearsOnline.value = store.getBoolean("albumYearsOnline", true)
-        checkUpdates.value = store.getBoolean("checkUpdates", true)
         albumView.value = store.getString("albumView", "grid") ?: "grid"
     }
 
@@ -34,7 +33,6 @@ object Prefs {
     val coverFlowFlip = mutableStateOf(true)
     val autoLyrics = mutableStateOf(true)
     val albumYearsOnline = mutableStateOf(true)
-    val checkUpdates = mutableStateOf(true)
     /** "grid", "flow" or "timeline". */
     val albumView = mutableStateOf("grid")
 
