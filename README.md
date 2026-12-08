@@ -1,32 +1,153 @@
-<p align="center"><img src="macos/AppIcon.png" width="100" alt=""></p>
+<p align="center">
+  <img src="macos/AppIcon.png" width="128" alt="声屿图标">
+</p>
 
 <h1 align="center">声屿 Sound Isle</h1>
 
-<p align="center">原生 macOS 本地音乐播放器</p>
+<p align="center">
+  为 Mac 打造的本地音乐播放器。<br>
+  安静、克制，专注于你自己收藏的音乐。
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/Guotaohu/sound-isle?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=444"></a>
+  <img alt="平台" src="https://img.shields.io/badge/macOS-12%2B-444">
+  <img alt="芯片" src="https://img.shields.io/badge/Apple%20%E8%8A%AF%E7%89%87-arm64-444">
+  <img alt="原生" src="https://img.shields.io/badge/SwiftUI-%E5%8E%9F%E7%94%9F-444">
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><b>下载最新版本</b></a>
+</p>
+
+---
+
+## 简介
+
+声屿是一款完全原生的 macOS 音乐播放器，专为本地音乐收藏设计。它不依赖任何流媒体服务，不需要账号，也不会上传你的音乐。
+
+我们相信，听自己收藏的音乐应该是一件从容的事：界面安静，动画顺滑，细节有质感，其余的都让位给音乐。
+
+## 特色
+
+### 沉浸歌词
+- 逐行同步滚动的歌词，换行时平稳滑动，没有跳动和停顿。
+- 全屏沉浸模式：背景取自专辑封面的颜色，并缓慢流动。
+- 左侧可以显示专辑封面，也可以换成一台唱机：封面就是唱片中间的贴纸，唱臂随播放落下、随暂停抬起。
+- 暂停时画面会随之沉下来，光线变暗，颜色变淡。
+- 支持本地 LRC 歌词、在线歌词搜索（LRCLIB），以及单曲歌词时间微调。
+
+### 专辑
+- 三种浏览方式：网格、3D 封面流、年代时间线。
+- 在封面流中可以把专辑翻到背面，查看曲目表、发行年份和唱片公司。
+- 「抽一张唱片」：封面流先快后慢地转动，停在哪张就播放哪张。
+- 双 CD 等多碟专辑按碟分组显示。
+- 专辑与歌手资料可以从维基百科获取。
+
+### 完整的本地音乐支持
+- **整轨专辑（CUE）**：一个大音频文件配一个 .cue 曲目表的专辑，会自动拆成独立的歌曲；同一文件中相邻的歌曲之间无缝衔接。也支持写在 FLAC 文件内部的曲目表。
+- **广泛的格式**：MP3、AAC、ALAC、FLAC、WAV、AIFF，以及 APE、WMA、Ogg Vorbis、Opus、WavPack 等。
+- **中文标签修复**：能自动识别并修复 GBK、Big5 编码造成的乱码。
+- **外接磁盘**：U 盘或移动硬盘上的歌曲在拔出时自动跳过，重新插上后即可播放，无需重新导入。
+- **封面**：读取内嵌封面，或者自动从专辑文件夹中找到正面封面图。
+
+### 日常使用
+- 播放队列、下一首播放、随机播放与循环播放。
+- 菜单栏迷你播放器：不打开主窗口也能切歌、查看当前歌词。
+- AirPlay：可以直接选择从哪个音箱或耳机播放。
+- 支持键盘快捷键、键盘上的媒体键和系统「正在播放」控制。
+- 可以把歌曲直接拖到访达、邮件或聊天软件中。
+- 关闭窗口后继续播放。
+
+## 系统要求
+
+| 项目 | 要求 |
+|---|---|
+| 操作系统 | macOS 12 Monterey 或更新版本 |
+| 处理器 | Apple 芯片（M1 及后续机型） |
+| 磁盘空间 | 约 20 MB |
 
 ## 安装
 
-从 [GitHub Releases](../../releases/latest) 下载 DMG，把「声屿」拖入「应用程序」。需要 Apple 芯片和 macOS 12 或更新版本。
+1. 从 [Releases 页面](../../releases/latest) 下载 `.dmg` 文件。
+2. 打开 DMG，把「声屿」拖进「应用程序」文件夹。
+3. 第一次打开时，如果 macOS 提示无法验证开发者，请前往「系统设置 → 隐私与安全性」，点击「仍要打开」。这一步只需要做一次。
 
-音乐文件留在原来的位置，声屿只记住它们在哪里。新版本会自动提示更新，也可以在「声屿 → 检查更新…」手动检查。
+> 声屿目前没有经过 Apple 公证，所以第一次打开需要手动确认。每次更新都会经过签名校验，详见下文「更新」。
 
-## 功能
+## 快速上手
 
-- 从访达拖入音乐，或用文件、文件夹选择器导入；也可以把歌曲拖到别的软件里。
-- 按歌曲、歌手、专辑、收藏浏览；专辑可用网格、3D 封面流或年代时间线查看，双 CD 专辑分开显示。
-- 封面流里可以把专辑翻到背面看曲目表，也可以「抽一张唱片」随机播放。
-- 同步滚动的歌词和全屏沉浸歌词，左边可显示封面或唱机；背景取自封面颜色并缓慢流动。
-- 支持本地 LRC、LRCLIB 搜索和单曲歌词时间微调。
-- 播放队列、插播、随机和循环；菜单栏迷你播放器；AirPlay 输出选择。
-- 外接硬盘和 U 盘上的歌曲：断开时自动跳过，接回后恢复。
-- 关掉窗口后继续播放，点击 Dock 图标回到播放器。
+- **导入音乐**：把音乐文件或文件夹拖进窗口，或使用「文件 → 导入音乐…」（⌘O）。音乐文件留在原来的位置，声屿只记住它们在哪里。
+- **沉浸歌词**：点击左下角的封面，或按 ⌘L。
+- **设置**：「声屿 → 设置…」（⌘,）。
 
-播放由 AVFoundation 处理。随应用分发的 LGPL FFmpeg 辅助程序为 WMA、APE、Ogg/Opus 等提供本地解码，并读取音频标签。歌词或百科请求只发送搜索词。
+### 常用快捷键
 
-## 构建和发布
+| 操作 | 快捷键 |
+|---|---|
+| 播放 / 暂停 | 空格 |
+| 上一首 / 下一首 | ⌘← / ⌘→ |
+| 快退 / 快进 5 秒 | ← / → |
+| 调节音量 | ⌘↑ / ⌘↓ |
+| 沉浸歌词 | ⌘L |
+| 全屏 | ⌃⌘F |
+| 退出全屏视图或搜索框 | Esc |
 
-`macos/` 包含 SwiftUI、AppKit 界面和本地播放逻辑。GitHub Actions 在 Mac 构建机上编译并验证 DMG。Apple 芯片 Mac 上也可运行 `scripts/build-mac.sh`。
+## 更新
 
-每次推送都会在 GitHub 的 Mac 构建机上编译并检查应用，DMG 在对应构建的 artifacts 里。
+声屿内置自动更新（[Sparkle](https://sparkle-project.org)），默认每天检查一次，也可以在「声屿 → 检查更新…」手动检查。
 
-发布新版本：修改 `macos/Info.plist` 里的 `CFBundleShortVersionString`，推送到 `main`。如果这个版本还没有发布，构建会用仓库 Secret `SPARKLE_PRIVATE_KEY` 给更新包签名，并在 Release 里放上 DMG、更新 ZIP、`appcast.xml` 和 FFmpeg 对应源码。已安装的声屿会通过 `appcast.xml` 发现新版本并自动更新。更新公钥写在 `macos/Info.plist`（`SUPublicEDKey`），私钥只存在仓库 Secret 里。
+每个更新包都用 EdDSA 私钥签名。应用在安装前会用内置的公钥校验签名，校验不通过的更新包不会被安装。
+
+## 隐私
+
+- 声屿没有账号系统，不收集统计数据，也不上传你的音乐或资料库。
+- 只有以下几种情况会联网，发送的内容只有搜索词：
+  - 搜索歌词（LRCLIB）
+  - 获取歌手照片和专辑、歌手简介（维基百科），可以在设置中关闭
+  - 检查更新（GitHub）
+- 音乐库资料保存在本机的 `~/Library/Application Support/Sound Isle/`。
+
+## 常见问题
+
+**导入后歌曲名显示为问号或乱码？**
+声屿会自动尝试修复常见的编码问题。如果仍然显示不正确，说明文件里的标签本身已经损坏，可以用标签编辑工具修正后重新导入。
+
+**整轨专辑没有被拆分？**
+请确认 `.cue` 文件和音频文件放在同一个文件夹里，然后导入整个文件夹。以前当成一首长歌导入的整轨文件，重新导入一次就会被拆分。
+
+**能不能在 Intel 芯片的 Mac 上使用？**
+目前只提供 Apple 芯片版本。
+
+## 从源代码构建
+
+声屿完全使用 Swift 编写，界面使用 SwiftUI 和 AppKit，播放基于 AVFoundation。
+
+```bash
+# 需要装有 Xcode 的 Apple 芯片 Mac
+scripts/build-mac.sh <版本号>
+```
+
+项目结构：
+
+```
+macos/      应用源代码（SwiftUI / AppKit）
+scripts/    构建、音频解码组件、更新签名脚本
+tests/      歌词解析与 CUE 解析的测试
+.github/    自动构建与发布流程
+```
+
+每次推送都会在 GitHub Actions 的 Mac 构建机上编译、测试并打包。修改 `macos/Info.plist` 中的 `CFBundleShortVersionString` 并推送到 `main`，就会自动发布新版本：构建流程用仓库密钥 `SPARKLE_PRIVATE_KEY` 签名更新包，并发布 DMG、更新包、`appcast.xml` 和 FFmpeg 源代码。
+
+## 第三方组件
+
+| 组件 | 用途 | 许可 |
+|---|---|---|
+| [FFmpeg](https://ffmpeg.org) 8.1.3 | 解码 APE、WMA、Ogg 等格式，读取音频标签 | LGPL 2.1+，对应源代码随每个版本一同发布 |
+| [Sparkle](https://sparkle-project.org) | 自动更新 | MIT |
+
+歌词来自 [LRCLIB](https://lrclib.net)，百科资料来自[维基百科](https://www.wikipedia.org)（CC BY-SA 4.0）。
+
+---
+
+<p align="center"><sub>声屿 Sound Isle · 为 Mac 而做</sub></p>
