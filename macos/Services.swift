@@ -174,15 +174,17 @@ extension MusicServices {
         let han = (album + artist).range(of: "\\p{Han}", options: .regularExpression) != nil
         var reached = false
         for country in han ? ["tw", "cn"] : ["us"] {
-            if let result = try? await iTunesYear(album: album, artist: artist, country: country) {
+            do {
+                let year = try await iTunesYear(album: album, artist: artist, country: country)
                 reached = true
-                if let year = result { return year }
-            }
+                if let year { return year }
+            } catch {}
         }
-        if let result = try? await musicBrainzYear(album: album, artist: artist) {
+        do {
+            let year = try await musicBrainzYear(album: album, artist: artist)
             reached = true
-            if let year = result { return year }
-        }
+            if let year { return year }
+        } catch {}
         if !reached { throw AppProblem("暂时无法联网查询专辑年份。") }
         return nil
     }
