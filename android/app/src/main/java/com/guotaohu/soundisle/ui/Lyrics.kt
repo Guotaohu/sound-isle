@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -96,6 +98,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * The background of 正在播放 and 沉浸歌词: soft colour fields from the cover on a dark ground.
@@ -128,26 +131,29 @@ fun CoverBackground(artwork: String?, flowing: Boolean) {
             if (wash != null) {
                 val image = remember(wash) { wash.asImageBitmap() }
                 val filter = remember(dim) { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1f - 0.45f * dim) }) }
-                Box(Modifier.fillMaxSize()) {
+                // Each layer is a square as wide as the screen's diagonal (plus a margin), so however it turns
+                // or drifts it always covers the whole screen: no edge, and no dark ground showing through.
+                BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
+                    val side = sqrt(maxWidth.value * maxWidth.value + maxHeight.value * maxHeight.value).dp * 1.3f
                     Image(
-                        image, null, contentScale = ContentScale.Crop, filterQuality = FilterQuality.High, colorFilter = filter,
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                            val s = 1.7f + 0.08f * sin(phase * 0.21f)
+                        image, null, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.High, colorFilter = filter,
+                        modifier = Modifier.requiredSize(side).graphicsLayer {
+                            val s = 1f + 0.05f * sin(phase * 0.11f)
                             scaleX = s; scaleY = s
-                            rotationZ = phase * 3.5f
-                            translationX = sin(phase * 0.13f) * size.width * 0.08f
-                            translationY = cos(phase * 0.17f) * size.height * 0.05f
+                            rotationZ = phase * 1.2f
+                            translationX = sin(phase * 0.07f) * size.width * 0.03f
+                            translationY = cos(phase * 0.09f) * size.height * 0.03f
                             alpha = 0.6f
                         },
                     )
                     Image(
-                        image, null, contentScale = ContentScale.Crop, filterQuality = FilterQuality.High, colorFilter = filter,
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                            val s = 2.0f + 0.1f * cos(phase * 0.19f)
+                        image, null, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.High, colorFilter = filter,
+                        modifier = Modifier.requiredSize(side).graphicsLayer {
+                            val s = 1.08f + 0.05f * cos(phase * 0.09f)
                             scaleX = -s; scaleY = s
-                            rotationZ = 140f - phase * 2.6f
-                            translationX = cos(phase * 0.11f) * size.width * 0.1f
-                            translationY = sin(phase * 0.15f) * size.height * 0.07f
+                            rotationZ = 140f - phase * 0.9f
+                            translationX = cos(phase * 0.06f) * size.width * 0.03f
+                            translationY = sin(phase * 0.08f) * size.height * 0.03f
                             alpha = 0.35f
                         },
                     )

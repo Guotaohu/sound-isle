@@ -101,6 +101,8 @@ tap "^\|歌词$"
 shot 09-lyrics 5
 tap "^\|沉浸歌词$"
 shot 10-immersive 5
+shot 10b-immersive-later 8
+shot 10c-immersive-later 8
 adb shell input keyevent KEYCODE_BACK
 adb shell input keyevent KEYCODE_BACK
 sleep 1
@@ -116,6 +118,15 @@ adb shell input keyevent KEYCODE_BACK
 sleep 1
 tap "^\|设置$"
 shot 13-settings 2
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+tap "^专辑\|"
+shot 16-albums-later 3
+tap "^歌手\|"
+sleep 1
+tap "^孙燕姿\|"
+shot 17-artist 3
+adb shell input keyevent KEYCODE_BACK
 adb shell input keyevent KEYCODE_HOME
 shot 14-home-screen-notification 2
 adb shell cmd statusbar expand-notifications

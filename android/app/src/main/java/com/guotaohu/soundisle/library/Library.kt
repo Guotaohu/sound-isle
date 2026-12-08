@@ -27,13 +27,24 @@ import org.json.JSONObject
 import java.io.File
 
 /** Everything the screens show, worked out once whenever the songs change. */
-class LibrarySnapshot(val tracks: List<Track>, years: Map<String, Int>) {
+class LibrarySnapshot(
+    found: List<Track>,
+    years: Map<String, Int>,
+    covers: Map<String, String> = emptyMap(),
+    photos: Map<String, String> = emptyMap(),
+) {
+    /** Songs whose album has no cover of its own get the one found online. */
+    val tracks: List<Track> = if (covers.isEmpty()) found else found.map { t ->
+        if (t.artwork != null) t else covers[t.albumId]?.takeIf { it.isNotEmpty() }?.let { t.copy(artwork = it) } ?: t
+    }
     val byId: Map<String, Track> = tracks.associateBy { it.id }
     val albums: List<Album> = tracks.groupBy { it.albumId }
         .map { (id, songs) -> Album(id, songs.inAlbumOrder(), years[id]?.takeIf { it > 0 }) }
         .sortedBy { it.sortKey }
     val albumById: Map<String, Album> = albums.associateBy { it.id }
-    val artists: List<Artist> = tracks.groupBy { it.artistId }.map { (id, songs) -> Artist(id, songs) }.sortedBy { it.sortKey }
+    val artists: List<Artist> = tracks.groupBy { it.artistId }
+        .map { (id, songs) -> Artist(id, songs, photos[id]?.takeIf { it.isNotEmpty() }) }
+        .sortedBy { it.sortKey }
     val artistById: Map<String, Artist> = artists.associateBy { it.id }
     val songs: List<Track> = tracks.sortedBy { it.titleSort }
 
@@ -56,6 +67,8 @@ object Library {
     private var cache: Map<String, CachedMeta> = emptyMap()
     private var scanJob: Job? = null
     private var yearJob: Job? = null
+    private var coverJob: Job? = null
+    private var photoJob: Job? = null
 
     private val _folders = MutableStateFlow<List<String>>(emptyList())
     val folders: StateFlow<List<String>> = _folders.asStateFlow()
@@ -63,12 +76,16 @@ object Library {
     private val _favorites = MutableStateFlow<Set<String>>(emptySet())
     val favorites: StateFlow<Set<String>> = _favorites.asStateFlow()
     private val _years = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** Album id → cover file found online, or "" when none was found. */
+    private val _covers = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** Artist id → photo file found online, or "" when none was found. */
+    private val _photos = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _scan = MutableStateFlow<ScanState?>(null)
     val scan: StateFlow<ScanState?> = _scan.asStateFlow()
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
-    val snapshot: StateFlow<LibrarySnapshot> = combine(_tracks, _years) { t, y -> LibrarySnapshot(t, y) }
+    val snapshot: StateFlow<LibrarySnapshot> = combine(_tracks, _years, _covers, _photos) { t, y, c, p -> LibrarySnapshot(t, y, c, p) }
         .stateIn(scope, SharingStarted.Eagerly, LibrarySnapshot.empty)
 
     private val libraryFile get() = File(app.filesDir, "library.json")
@@ -81,7 +98,11 @@ object Library {
             _loaded.value = true
             if (_folders.value.isNotEmpty()) rescan()
         }
-        snapshot.onEach { if (Prefs.albumYearsOnline.value) findYears() }.launchIn(scope)
+        snapshot.onEach {
+            if (Prefs.albumYearsOnline.value) findYears()
+            if (Prefs.albumCoversOnline.value) findCovers()
+            if (Prefs.artistPhotosOnline.value) findPhotos()
+        }.launchIn(scope)
     }
 
     // MARK: Folders
@@ -151,6 +172,75 @@ object Library {
         }
     }
 
+    // MARK: Covers and photos
+
+    private val coverDir get() = File(app.filesDir, "covers")
+    private val photoDir get() = File(app.filesDir, "photos")
+
+    /** Albums without any cover: look online, one album at a time. */
+    fun findCovers(retryMissing: Boolean = false) {
+        if (retryMissing) _covers.value = _covers.value.filterValues { it.isNotEmpty() }
+        if (coverJob?.isActive == true) return
+        coverJob = scope.launch {
+            delay(2500)
+            var changed = false
+            while (Prefs.albumCoversOnline.value) {
+                val album = snapshot.value.albums.firstOrNull {
+                    it.artwork == null && it.id !in _covers.value && it.name != com.guotaohu.soundisle.core.UNKNOWN_ALBUM
+                } ?: break
+                val path = try {
+                    val address = MusicServices.albumCover(album.name, album.artist)
+                    val bytes = address?.let { MusicServices.download(it) }
+                    val file = File(coverDir, Scanner.id(album.id, null) + ".jpg")
+                    if (bytes != null && withContext(Dispatchers.IO) { Images.save(bytes, file) }) file.absolutePath else ""
+                } catch (_: MusicServices.Unreachable) {
+                    break
+                }
+                _covers.value = _covers.value + (album.id to path)
+                changed = true
+                delay(300)
+            }
+            if (changed) saveExtras()
+        }
+    }
+
+    /** Singers without a photo: look on Wikipedia and NetEase, one at a time. */
+    fun findPhotos() {
+        if (photoJob?.isActive == true) return
+        photoJob = scope.launch {
+            delay(4000)
+            var changed = false
+            while (Prefs.artistPhotosOnline.value) {
+                val artist = snapshot.value.artists.firstOrNull {
+                    !it.hasPhoto && it.id !in _photos.value && it.name != com.guotaohu.soundisle.core.UNKNOWN_ARTIST
+                } ?: break
+                val path = try {
+                    val address = MusicServices.artistPhoto(artist.name)
+                    val bytes = address?.let { MusicServices.download(it) }
+                    val file = File(photoDir, Scanner.id(artist.id, null) + ".jpg")
+                    if (bytes != null && withContext(Dispatchers.IO) { Images.save(bytes, file, limit = 600) }) file.absolutePath else ""
+                } catch (_: MusicServices.Unreachable) {
+                    break
+                }
+                _photos.value = _photos.value + (artist.id to path)
+                changed = true
+                delay(300)
+            }
+            if (changed) saveExtras()
+        }
+    }
+
+    /** 清除并重新获取: forget every singer photo and look again. */
+    fun resetPhotos() {
+        photoJob?.cancel()
+        scope.launch {
+            withContext(Dispatchers.IO) { photoDir.deleteRecursively() }
+            _photos.value = emptyMap()
+            saveExtras()
+            if (Prefs.artistPhotosOnline.value) findPhotos()
+        }
+    }
+
     // MARK: Disk
 
     private fun load() {
@@ -177,6 +267,8 @@ object Library {
                 _favorites.value = o.optJSONArray("favorites")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
                 val years = o.optJSONObject("years")
                 if (years != null) _years.value = years.keys().asSequence().associateWith { years.getInt(it) }
+                o.optJSONObject("covers")?.let { c -> _covers.value = c.keys().asSequence().associateWith { c.getString(it) }.filterValues { it.isEmpty() || File(it).exists() } }
+                o.optJSONObject("photos")?.let { c -> _photos.value = c.keys().asSequence().associateWith { c.getString(it) }.filterValues { it.isEmpty() || File(it).exists() } }
             }
         }
     }
@@ -198,6 +290,8 @@ object Library {
             val o = JSONObject()
             o.put("favorites", JSONArray(_favorites.value.toList()))
             o.put("years", JSONObject(_years.value as Map<*, *>))
+            o.put("covers", JSONObject(_covers.value as Map<*, *>))
+            o.put("photos", JSONObject(_photos.value as Map<*, *>))
             write(extrasFile, o.toString())
         }
     }

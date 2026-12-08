@@ -1,8 +1,6 @@
 package com.guotaohu.soundisle.library
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -19,7 +17,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.security.MessageDigest
 
 /** What was read from one audio file last time, so unchanged files are not opened again. */
@@ -241,23 +238,5 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
         }
     }
 
-    /** Down to at most ~900 px, as JPEG. */
-    private fun save(bytes: ByteArray, file: File): Boolean {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0) return false
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 900 && bounds.outHeight / (sample * 2) >= 900) sample *= 2
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            ?: return false
-        return try {
-            val temp = File(file.parentFile, file.name + ".tmp")
-            FileOutputStream(temp).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            temp.renameTo(file)
-        } catch (_: Exception) {
-            false
-        } finally {
-            bitmap.recycle()
-        }
-    }
+    private fun save(bytes: ByteArray, file: File): Boolean = Images.save(bytes, file)
 }

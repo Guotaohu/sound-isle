@@ -102,6 +102,16 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
                 Toggle("自动补全专辑年份", "albumYearsOnline", Prefs.albumYearsOnline, "音乐文件里没写年份的专辑，从 iTunes 和 MusicBrainz 查找；只记在声屿里，不改动音乐文件") {
                     if (it) Library.findYears(retryMissing = true)
                 }
+                Line()
+                Toggle("自动获取专辑封面", "albumCoversOnline", Prefs.albumCoversOnline, "没有封面的专辑，从 iTunes、网易云音乐和 MusicBrainz 查找；只存在声屿里，不改动音乐文件") {
+                    if (it) Library.findCovers(retryMissing = true)
+                }
+                Line()
+                Toggle("自动获取歌手照片", "artistPhotosOnline", Prefs.artistPhotosOnline, "从维基百科和网易云音乐查找；找不到时用歌手的专辑封面代替") {
+                    if (it) Library.findPhotos()
+                }
+                Line()
+                Action("歌手照片不对？清除并重新获取", Icons.Rounded.Refresh) { Library.resetPhotos() }
             }
             Text("声屿 ${BuildConfig.VERSION_NAME}", color = Palette.tertiary, fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp), textAlign = TextAlign.Center)

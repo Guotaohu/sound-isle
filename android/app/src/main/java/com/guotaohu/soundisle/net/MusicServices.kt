@@ -280,4 +280,169 @@ object MusicServices {
                 (artist == UNKNOWN_ARTIST || names.any { TextKeys.sameArtist(it, artist) })
         }.mapNotNull { it.optString("first-release-date").take(4).toIntOrNull() }.minOrNull()
     }
+
+    // MARK: Pictures
+
+    /** The bytes of a picture, or null when it can't be had (too big, not found). Throws [Unreachable] offline. */
+    suspend fun download(address: String): ByteArray? = withContext(Dispatchers.IO) {
+        val connection = URL(address).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 12_000
+            connection.readTimeout = 20_000
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("User-Agent", AGENT)
+            if (connection.responseCode !in 200..299) return@withContext null
+            if (connection.contentLengthLong > 15_000_000) return@withContext null
+            connection.inputStream.use { it.readBytes() }.takeIf { it.size in 1..15_000_000 }
+        } catch (e: IOException) {
+            throw Unreachable(e.message ?: "network")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Where to find the cover of an album that has none: iTunes, then NetEase (good for Chinese albums),
+     * then MusicBrainz with the Cover Art Archive. Only real matches count: the album name must match,
+     * and the singer too when known. Null when unsure; throws [Unreachable] only when nothing could be reached.
+     */
+    suspend fun albumCover(album: String, artist: String): String? {
+        var reached = false
+        val han = TextKeys.hasHan(album + artist)
+        for (country in if (han) listOf("tw", "cn") else listOf("us")) {
+            try {
+                val found = iTunesCover(album, artist, country)
+                reached = true
+                if (found != null) return found
+            } catch (_: Unreachable) {
+            }
+        }
+        try {
+            val found = neteaseCover(album, artist)
+            reached = true
+            if (found != null) return found
+        } catch (_: Unreachable) {
+        }
+        try {
+            val found = musicBrainzCover(album, artist)
+            reached = true
+            if (found != null) return found
+        } catch (_: Unreachable) {
+        }
+        if (!reached) throw Unreachable("暂时无法联网查找封面。")
+        return null
+    }
+
+    private suspend fun iTunesCover(album: String, artist: String, country: String): String? {
+        val term = if (artist == UNKNOWN_ARTIST) album else "$artist $album"
+        val (status, body) = get("https://itunes.apple.com/search?" +
+            query("term" to term, "entity" to "album", "limit" to "25", "country" to country))
+        if (status != 200) throw Unreachable("iTunes 暂时不可用。")
+        val results = runCatching { JSONObject(body).getJSONArray("results") }.getOrNull() ?: return null
+        val item = (0 until results.length()).map { results.getJSONObject(it) }.firstOrNull {
+            TextKeys.sameName(it.optString("collectionName"), album) && TextKeys.sameArtist(it.optString("artistName"), artist)
+        } ?: return null
+        val small = item.optString("artworkUrl100").takeIf { it.isNotEmpty() } ?: return null
+        return small.replace("100x100bb", "1000x1000bb")
+    }
+
+    private suspend fun neteaseCover(album: String, artist: String): String? {
+        val term = if (artist == UNKNOWN_ARTIST) album else "$album $artist"
+        val (status, body) = get("https://music.163.com/api/search/get/web?" +
+            query("s" to term, "type" to "10", "limit" to "20", "offset" to "0"), neteaseHeaders)
+        if (status != 200) throw Unreachable("网易云音乐暂时不可用。")
+        val albums = runCatching { JSONObject(body).optJSONObject("result")?.optJSONArray("albums") }.getOrNull() ?: return null
+        for (i in 0 until albums.length()) {
+            val a = albums.getJSONObject(i)
+            val singer = a.optJSONObject("artist")?.optString("name") ?: ""
+            if (!TextKeys.sameName(a.optString("name"), album) || !TextKeys.sameArtist(singer, artist)) continue
+            val pic = a.optString("picUrl").takeIf { it.startsWith("http") } ?: continue
+            return pic.replaceFirst("http://", "https://") + "?param=1000y1000"
+        }
+        return null
+    }
+
+    private suspend fun musicBrainzCover(album: String, artist: String): String? {
+        musicBrainzGate.withLock {
+            val wait = 1100 - (System.currentTimeMillis() - lastMusicBrainz)
+            if (wait > 0) delay(wait)
+            lastMusicBrainz = System.currentTimeMillis()
+        }
+        fun escaped(value: String) = value.replace("\"", "")
+        var q = "releasegroup:\"${escaped(album)}\""
+        if (artist != UNKNOWN_ARTIST) q += " AND artist:\"${escaped(artist)}\""
+        val (status, body) = get("https://musicbrainz.org/ws/2/release-group/?" + query("query" to q, "fmt" to "json", "limit" to "10"))
+        if (status != 200) throw Unreachable("MusicBrainz 暂时不可用。")
+        val groups = runCatching { JSONObject(body).getJSONArray("release-groups") }.getOrNull() ?: return null
+        val group = (0 until groups.length()).map { groups.getJSONObject(it) }.firstOrNull { g ->
+            val credits = g.optJSONArray("artist-credit")
+            val names = if (credits == null) emptyList() else (0 until credits.length()).map { credits.getJSONObject(it).optString("name") }
+            g.optInt("score") >= 80 && TextKeys.sameName(g.optString("title"), album) &&
+                (artist == UNKNOWN_ARTIST || names.any { TextKeys.sameArtist(it, artist) })
+        } ?: return null
+        return "https://coverartarchive.org/release-group/${group.optString("id")}/front-500"
+    }
+
+    /**
+     * Where to find a photo of a singer or band: Wikipedia (as in the Mac app), then NetEase.
+     * Only pages about musicians whose title is the name count; NetEase only when the name is the same.
+     */
+    suspend fun artistPhoto(name: String): String? {
+        val han = TextKeys.hasHan(name)
+        var reached = false
+        for (locale in if (han) listOf("zh", "en") else listOf("en", "zh")) {
+            try {
+                val found = wikipediaPhoto(name, locale)
+                reached = true
+                if (found != null) return found
+            } catch (_: Unreachable) {
+            }
+        }
+        try {
+            val found = neteasePhoto(name)
+            reached = true
+            if (found != null) return found
+        } catch (_: Unreachable) {
+        }
+        if (!reached) throw Unreachable("暂时无法联网查找歌手照片。")
+        return null
+    }
+
+    private suspend fun wikipediaPhoto(name: String, locale: String): String? {
+        val (status, body) = get("https://$locale.wikipedia.org/w/api.php?" + query(
+            "action" to "query", "format" to "json", "formatversion" to "2",
+            "generator" to "search", "gsrsearch" to (name + (if (locale == "zh") " 歌手" else " musician")),
+            "gsrlimit" to "5", "gsrnamespace" to "0", "prop" to "pageimages|description",
+            "piprop" to "thumbnail", "pithumbsize" to "700",
+        ))
+        if (status != 200) throw Unreachable("百科服务暂时不可用。")
+        val pages = runCatching { JSONObject(body).optJSONObject("query")?.optJSONArray("pages") }.getOrNull() ?: return null
+        val music = Regex("歌手|音乐|音樂|乐队|樂隊|乐团|樂團|组合|組合|艺人|藝人|唱作|作曲|说唱|說唱|偶像|演员|演員|singer|musician|band|rapper|songwriter|composer|vocalist|duo|group|producer|actor|actress",
+            RegexOption.IGNORE_CASE)
+        // Wikipedia titles may be in either script: "孫燕姿" is the page for 孙燕姿.
+        fun plain(title: String) = TextKeys.identity(title.replace(Regex("\\s*[（(].*$"), "")).replace(" ", "")
+        val wanted = TextKeys.identity(name).replace(" ", "")
+        val list = (0 until pages.length()).map { pages.getJSONObject(it) }
+            .filter { it.optJSONObject("thumbnail") != null }
+            .sortedBy { it.optInt("index", 99) }
+        fun isMusic(p: JSONObject) = music.containsMatchIn(p.optString("description"))
+        val pick = list.firstOrNull { plain(it.optString("title")) == wanted && isMusic(it) }
+
+        return pick?.optJSONObject("thumbnail")?.optString("source")
+    }
+
+    private suspend fun neteasePhoto(name: String): String? {
+        val (status, body) = get("https://music.163.com/api/search/get/web?" +
+            query("s" to name, "type" to "100", "limit" to "10", "offset" to "0"), neteaseHeaders)
+        if (status != 200) throw Unreachable("网易云音乐暂时不可用。")
+        val artists = runCatching { JSONObject(body).optJSONObject("result")?.optJSONArray("artists") }.getOrNull() ?: return null
+        for (i in 0 until artists.length()) {
+            val a = artists.getJSONObject(i)
+            if (TextKeys.comparable(a.optString("name")) != TextKeys.comparable(name)) continue
+            val pic = listOf("img1v1Url", "picUrl").map { a.optString(it) }
+                .firstOrNull { it.startsWith("http") && !it.contains("5639395138885805") } ?: continue
+            return pic.replaceFirst("http://", "https://") + "?param=800y800"
+        }
+        return null
+    }
 }

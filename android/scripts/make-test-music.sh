@@ -9,14 +9,15 @@ tmp="$(mktemp -d)"
 ffmpeg -loglevel error -f lavfi -i "color=c=0x2f6f8f:s=600x600" -frames:v 1 "$tmp/blue.png"
 ffmpeg -loglevel error -f lavfi -i "color=c=0x9a3d4f:s=600x600" -frames:v 1 "$tmp/red.png"
 
-song() { # file title artist album track date seconds freq cover
-  ffmpeg -loglevel error -f lavfi -i "sine=frequency=$8:duration=$7" -i "$9" -map 0 -map 1 -c:a flac -c:v png \
-    -disposition:v attached_pic -metadata title="$2" -metadata artist="$3" -metadata album="$4" \
+# No cover in these files: the app has to find the album cover and the singer's photo online.
+song() { # file title artist album track date seconds freq
+  ffmpeg -loglevel error -f lavfi -i "sine=frequency=$8:duration=$7" -c:a flac \
+    -metadata title="$2" -metadata artist="$3" -metadata album="$4" \
     -metadata album_artist="孙燕姿" -metadata track="$5" -metadata date="$6" "$1"
 }
-song "$out/孙燕姿 - 逆光/01 逆光.flac" "逆光" "孙燕姿" "逆光" 1 2003 40 330 "$tmp/blue.png"
-song "$out/孙燕姿 - 逆光/02 遇见.flac" "遇见" "孫燕姿" "逆光" 2 2003 40 440 "$tmp/blue.png"
-song "$out/孙燕姿 - 逆光/03 我怀念的.flac" "我怀念的" "孙燕姿" "逆光" 3 2003 40 520 "$tmp/blue.png"
+song "$out/孙燕姿 - 逆光/01 逆光.flac" "逆光" "孙燕姿" "逆光" 1 2004 40 330
+song "$out/孙燕姿 - 逆光/02 遇见.flac" "遇见" "孫燕姿" "逆光" 2 2004 40 440
+song "$out/孙燕姿 - 逆光/03 我怀念的.flac" "我怀念的" "孙燕姿" "逆光" 3 2004 40 520
 cat > "$out/孙燕姿 - 逆光/02 遇见.lrc" <<'LRC'
 [ti:遇见]
 [ar:孫燕姿]

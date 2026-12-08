@@ -90,9 +90,11 @@ class Album(val id: String, val tracks: List<Track>, onlineYear: Int?) {
     }
 }
 
-class Artist(val id: String, val tracks: List<Track>) {
+class Artist(val id: String, val tracks: List<Track>, photo: String? = null) {
     val name: String = mostCommon(tracks.map { it.artist })
-    val artwork: String? = tracks.firstNotNullOfOrNull { it.artwork }
+    /** A photo of the singer found online; otherwise one of their covers. */
+    val artwork: String? = photo ?: tracks.firstNotNullOfOrNull { it.artwork }
+    val hasPhoto: Boolean = photo != null
     val albumCount: Int = tracks.map { it.albumId }.distinct().size
     val sortKey: String = TextKeys.sortKey(name)
     val searchKey = SearchKey(listOf(name), "")

@@ -95,6 +95,17 @@ object Playback {
                 }
             }
         })
+        // Covers and photos found online later reach songs already in the queue.
+        scope.launch {
+            Library.snapshot.collect { snap ->
+                if (queue.isEmpty()) return@collect
+                val updated = queue.map { t -> snap.byId[t.id]?.takeIf { it.artwork != t.artwork } ?: t }
+                if (updated != queue) {
+                    updated.forEach { known[it.id] = it }
+                    queue = updated
+                }
+            }
+        }
         scope.launch {
             while (isActive) {
                 delay(5000)
