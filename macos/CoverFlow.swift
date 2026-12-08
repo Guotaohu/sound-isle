@@ -88,14 +88,17 @@ struct SpinningDisc: View {
     let store: PlayerStore
     let image: NSImage?
 
-    var body: some View { Spin(clock: store.clock, image: image) }
+    var body: some View { Spin(spin: store.spin, image: image) }
 
+    /// Same speed as before (40° a second while playing), but the disc now has weight:
+    /// it slows to a stop when the music pauses and speeds up again when it plays.
     private struct Spin: View {
-        @ObservedObject var clock: PlaybackClock
+        @ObservedObject var spin: EasedClock
         let image: NSImage?
         var body: some View {
-            CompactDisc(image: image, angle: clock.position * 40)
-                .animation(.linear(duration: 0.16), value: clock.position)
+            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !spin.moving)) { context in
+                CompactDisc(image: image, angle: (spin.value(at: context.date) * 40).truncatingRemainder(dividingBy: 360))
+            }
         }
     }
 }
@@ -108,10 +111,11 @@ struct CoverFlowStrip: View, Equatable {
     let index: Int
     let playingAlbum: String?
     let coverWidth: CGFloat
+    var flipped = false
 
     static func == (a: CoverFlowStrip, b: CoverFlowStrip) -> Bool {
         a.index == b.index && a.playingAlbum == b.playingAlbum && a.coverWidth == b.coverWidth
-            && a.albums.map(\.id) == b.albums.map(\.id)
+            && a.flipped == b.flipped && a.albums.map(\.id) == b.albums.map(\.id)
     }
 
     var body: some View {
@@ -133,10 +137,16 @@ struct CoverFlowStrip: View, Equatable {
                     .zIndex(Double(10 - abs(offset)))
                     .onTapGesture {
                         if offset != 0 { store.flowIndex = position }
+                        else if flipped { store.flowFlipped = false }
                         else if centreIsPlaying { store.togglePlayback() }
                         else { store.playAlbum(album) }
                     }
-                    .help(offset == 0 ? (centreIsPlaying ? "播放 / 暂停" : "播放《\(album.name)》") : album.name)
+                    .contextMenu {
+                        if offset == 0 {
+                            Button(flipped ? "翻回正面" : "翻到背面") { store.flowFlipped.toggle() }
+                        }
+                    }
+                    .help(offset == 0 ? (flipped ? "翻回正面" : centreIsPlaying ? "播放 / 暂停" : "播放《\(album.name)》") : album.name)
                     .accessibilityLabel(album.name)
                     .accessibilityAddTraits(.isButton)
             }
@@ -155,14 +165,21 @@ struct CoverFlowStrip: View, Equatable {
                         .offset(x: showDisc ? coverWidth * 0.5 : 0)
                         .opacity(showDisc ? 1 : 0)
                 }
-                FlowArt(image: image, turn: turn)
-                    .frame(width: coverWidth)
-                    .drawingGroup()
+                FlipCard(angle: centre && flipped ? 180 : 0) {
+                    FlowArt(image: image, turn: turn)
+                } back: {
+                    AlbumBack(album: album, image: image, width: coverWidth)
+                }
+                    .frame(width: coverWidth, height: coverWidth)
                     .shadow(color: .black.opacity(centre ? 0.5 : 0.4), radius: centre ? 20 : 12, y: centre ? 14 : 8)
             }
             // Reflection on a glossy floor
-            FlowArt(image: image, turn: turn)
-                .frame(width: coverWidth)
+            FlipCard(angle: centre && flipped ? 180 : 0) {
+                FlowArt(image: image, turn: turn)
+            } back: {
+                AlbumBack(album: album, image: image, width: coverWidth)
+            }
+                .frame(width: coverWidth, height: coverWidth)
                 .scaleEffect(x: 1, y: -1)
                 .frame(height: coverWidth * 0.4, alignment: .top)
                 .clipped()
@@ -170,6 +187,108 @@ struct CoverFlowStrip: View, Equatable {
                 .drawingGroup()
                 .allowsHitTesting(false)
         }
+    }
+}
+
+/// Turns a card over around its vertical axis like a real jewel case. The angle is animated; the face
+/// shown switches exactly when the card is edge-on, so the two sides never show through each other.
+struct FlipCard<Front: View, Back: View>: View, Animatable {
+    var angle: Double
+    @ViewBuilder var front: () -> Front
+    @ViewBuilder var back: () -> Back
+
+    var animatableData: Double {
+        get { angle }
+        set { angle = newValue }
+    }
+
+    var body: some View {
+        let showingBack = angle.truncatingRemainder(dividingBy: 360) > 90
+        ZStack {
+            if showingBack {
+                back().rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
+            } else {
+                front()
+            }
+        }
+        .drawingGroup()
+        .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
+    }
+}
+
+/// The back of the case: the track list and the year, printed like a CD inlay.
+struct AlbumBack: View {
+    let album: Album
+    let image: NSImage?
+    let width: CGFloat
+
+    var body: some View {
+        let unit = width / 230
+        let room = max(4, Int((width - 74 * unit) / (13.5 * unit)))
+        let discs = album.discs
+        let lines: [(String, String, String)] = {
+            var rows: [(String, String, String)] = []
+            for (number, song) in album.tracks.enumerated() {
+                if let discs, let first = discs.first(where: { $0.tracks.first?.id == song.id }) {
+                    rows.append(("", "CD \(first.number)", ""))
+                }
+                rows.append(("\(song.trackNumber ?? number + 1)", song.title, clock(song.duration)))
+            }
+            return rows
+        }()
+        let shown = lines.count > room ? Array(lines.prefix(room - 1)) : lines
+        ZStack {
+            // Ground: the cover's colours, deep and blurred, under a dark film.
+            Color(white: 0.07)
+            if let wash = CoverWash.make(image) {
+                Image(nsImage: wash).resizable().interpolation(.high).blur(radius: 18 * unit).opacity(0.55)
+            }
+            LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.62)], startPoint: .top, endPoint: .bottom)
+            Image(nsImage: Grain.image).resizable(resizingMode: .tile).blendMode(.overlay).opacity(0.09)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(album.name)
+                    .font(.system(size: 13 * unit, weight: .semibold, design: .serif))
+                    .lineLimit(1)
+                Text([album.artist, album.year ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 9 * unit, design: .serif)).foregroundColor(.white.opacity(0.6))
+                    .lineLimit(1)
+                    .padding(.top, 2 * unit)
+                Rectangle().fill(Color.white.opacity(0.18)).frame(height: 0.6).padding(.vertical, 7 * unit)
+                VStack(alignment: .leading, spacing: 3.5 * unit) {
+                    ForEach(shown.indices, id: \.self) { i in
+                        let row = shown[i]
+                        if row.0.isEmpty {
+                            Text(row.1).font(.system(size: 8 * unit, weight: .semibold)).tracking(1.2)
+                                .foregroundColor(.white.opacity(0.5)).padding(.top, i == 0 ? 0 : 3 * unit)
+                        } else {
+                            HStack(spacing: 6 * unit) {
+                                Text(row.0).font(.system(size: 8.5 * unit).monospacedDigit())
+                                    .foregroundColor(.white.opacity(0.45)).frame(width: 13 * unit, alignment: .trailing)
+                                Text(row.1).font(.system(size: 9.5 * unit)).foregroundColor(.white.opacity(0.88)).lineLimit(1)
+                                Spacer(minLength: 4 * unit)
+                                Text(row.2).font(.system(size: 8.5 * unit).monospacedDigit()).foregroundColor(.white.opacity(0.45))
+                            }
+                        }
+                    }
+                    if shown.count < lines.count {
+                        Text("另有 \(lines.count - shown.count) 首").font(.system(size: 8.5 * unit))
+                            .foregroundColor(.white.opacity(0.45))
+                    }
+                }
+                Spacer(minLength: 0)
+                HStack {
+                    Text("\(album.tracks.count) 首 · \(clock(album.seconds))")
+                    Spacer()
+                    Text(album.tracks.compactMap(\.label).first ?? "")
+                }
+                .font(.system(size: 8 * unit)).foregroundColor(.white.opacity(0.45)).lineLimit(1)
+            }
+            .padding(13 * unit)
+            .foregroundColor(.white)
+        }
+        .frame(width: width, height: width)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
     }
 }
 
@@ -188,7 +307,10 @@ struct FlowCaption: View {
             Text(details).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             HStack(spacing: 10) {
                 Button { store.moveFlow(-1) } label: { Image(systemName: "chevron.left") }
-                    .buttonStyle(PillButtonStyle()).disabled(store.flowIndex <= 0).help("上一张（←）")
+                    .buttonStyle(PillButtonStyle()).disabled(store.flowIndex <= 0 || store.flowSpinning).help("上一张（←）")
+                Button { store.spinToRandomAlbum() } label: { Image(systemName: "dice") }
+                    .buttonStyle(PillButtonStyle()).disabled(store.albums.count < 2 || store.flowSpinning)
+                    .help("抽一张唱片").accessibilityLabel("抽一张唱片")
                 Button {
                     if isCurrent { store.togglePlayback() } else { store.playAlbum(album) }
                 } label: {
@@ -207,8 +329,13 @@ struct FlowCaption: View {
                 }
                 Button("查看专辑") { store.flowStage = false; store.navigate(.album(album.id)) }
                     .buttonStyle(PillButtonStyle())
+                Button { store.flowFlipped.toggle() } label: {
+                    Image(systemName: "rotate.3d")
+                }
+                    .buttonStyle(PillButtonStyle()).disabled(store.flowSpinning)
+                    .help(store.flowFlipped ? "翻回正面" : "翻到背面").accessibilityLabel(store.flowFlipped ? "翻回正面" : "翻到背面")
                 Button { store.moveFlow(1) } label: { Image(systemName: "chevron.right") }
-                    .buttonStyle(PillButtonStyle()).disabled(store.flowIndex >= store.albums.count - 1).help("下一张（→）")
+                    .buttonStyle(PillButtonStyle()).disabled(store.flowIndex >= store.albums.count - 1 || store.flowSpinning).help("下一张（→）")
             }
             .padding(.top, 8)
         }
@@ -223,10 +350,36 @@ struct FlowTrackList: View {
 
     var body: some View {
         VStack(spacing: 1) {
-            ForEach(Array(album.tracks.enumerated()), id: \.element.id) { number, song in
-                FlowTrackRow(store: store, album: album, song: song, number: song.trackNumber ?? number + 1)
+            if let discs = album.discs {
+                ForEach(discs, id: \.number) { disc in
+                    DiscHeading(number: disc.number, count: disc.tracks.count)
+                    ForEach(Array(disc.tracks.enumerated()), id: \.element.id) { number, song in
+                        FlowTrackRow(store: store, album: album, song: song, number: song.trackNumber ?? number + 1)
+                    }
+                }
+            } else {
+                ForEach(Array(album.tracks.enumerated()), id: \.element.id) { number, song in
+                    FlowTrackRow(store: store, album: album, song: song, number: song.trackNumber ?? number + 1)
+                }
             }
         }
+    }
+}
+
+/// "CD 1 · 12 首" above each disc of a multi-disc album.
+struct DiscHeading: View {
+    let number: Int
+    let count: Int
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "opticaldisc").font(.system(size: 11))
+            Text("CD \(number)").font(.system(size: 12, weight: .semibold)).tracking(0.8)
+            Text("\(count) 首").font(.system(size: 11)).foregroundStyle(.secondary)
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+        }
+        .foregroundColor(.white.opacity(0.7))
+        .padding(.horizontal, 14)
+        .padding(.top, 14).padding(.bottom, 6)
     }
 }
 
@@ -271,6 +424,7 @@ private struct FlowTrackRow: View {
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
         .contextMenu { SongActions(store: store, song: song, list: album.tracks) }
+        .onDrag { songDragItem(song) }
     }
 }
 
@@ -317,7 +471,8 @@ struct AlbumFlow: View {
         VStack(spacing: 14) {
             GeometryReader { area in
                 CoverFlowStrip(store: store, albums: albums, index: store.flowIndex,
-                               playingAlbum: store.currentAlbum?.id, coverWidth: min(area.size.width * 0.3, 230))
+                               playingAlbum: store.currentAlbum?.id, coverWidth: min(area.size.width * 0.3, 230),
+                               flipped: store.flowFlipped)
                     .equatable()
                     .frame(width: area.size.width, height: area.size.height)
             }
@@ -336,6 +491,7 @@ struct AlbumFlow: View {
         .frame(maxWidth: .infinity)
         .animation(motionOff ? nil : .spring(response: 0.4, dampingFraction: 0.88), value: store.flowIndex)
         .animation(motionOff ? nil : .spring(response: 0.5, dampingFraction: 0.85), value: store.currentAlbum?.id)
+        .animation(motionOff ? .easeInOut(duration: 0.15) : .spring(response: 0.7, dampingFraction: 0.82), value: store.flowFlipped)
         .onAppear { store.focusFlowOnCurrent() }
     }
 }
@@ -366,7 +522,7 @@ struct AlbumFlowStage: View {
                             VStack(spacing: 18) {
                                 Spacer(minLength: 0)
                                 CoverFlowStrip(store: store, albums: albums, index: store.flowIndex,
-                                               playingAlbum: store.currentAlbum?.id, coverWidth: cover)
+                                               playingAlbum: store.currentAlbum?.id, coverWidth: cover, flipped: store.flowFlipped)
                                     .equatable()
                                     .frame(height: cover * 1.36)
                                 FlowCaption(store: store, album: album)
@@ -407,6 +563,7 @@ struct AlbumFlowStage: View {
         }
         .animation(motionOff ? nil : .spring(response: 0.4, dampingFraction: 0.88), value: store.flowIndex)
         .animation(motionOff ? nil : .spring(response: 0.5, dampingFraction: 0.85), value: store.currentAlbum?.id)
+        .animation(motionOff ? .easeInOut(duration: 0.15) : .spring(response: 0.7, dampingFraction: 0.82), value: store.flowFlipped)
         .onAppear { if store.flowIndex >= albums.count { store.flowIndex = 0 } }
     }
 }

@@ -9,8 +9,13 @@ enum Preference {
     static let immersiveLyricSize = "immersiveLyricSize"    // Double, 34
     static let flowingBackground = "flowingBackground"      // Bool, true
     static let artistPhotosOnline = "artistPhotosOnline"    // Bool, true
+    static let discInertia = "discInertia"                  // Bool, true
+    static let pauseDim = "pauseDim"                        // Bool, true
+    static let sidebarTint = "sidebarTint"                  // Bool, true
+    static let turntable = "turntable"                      // Bool, false: immersive lyrics show a record player
+    static let menuBarPlayer = "menuBarPlayer"              // Bool, true
 
-    static func flag(_ key: String) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+    static func flag(_ key: String) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? (key != turntable) }
 }
 
 /// The 设置 window (声屿 → 设置…, ⌘,).
@@ -25,6 +30,11 @@ struct SettingsView: View {
     @AppStorage(Preference.immersiveLyricSize) private var immersiveSize = 34.0
     @AppStorage(Preference.flowingBackground) private var flowing = true
     @AppStorage(Preference.artistPhotosOnline) private var photos = true
+    @AppStorage(Preference.discInertia) private var inertia = true
+    @AppStorage(Preference.pauseDim) private var pauseDim = true
+    @AppStorage(Preference.sidebarTint) private var sidebarTint = true
+    @AppStorage(Preference.turntable) private var turntable = false
+    @AppStorage(Preference.menuBarPlayer) private var menuBar = true
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
@@ -37,6 +47,8 @@ struct SettingsView: View {
                     toggle("打开时回到上次播放的歌曲", $resume)
                     divider
                     toggle("关闭窗口后继续播放", $keepPlaying, note: "关掉后，点窗口的红色按钮会同时暂停音乐")
+                    divider
+                    toggle("在菜单栏显示迷你播放器", $menuBar, note: "点屏幕顶部菜单栏里的音符图标，就能切歌、看歌词")
                 }
                 section("歌词") {
                     sizes("侧边歌词字号", $sideSize, [("小", 18), ("中", 20), ("大", 23)])
@@ -45,6 +57,24 @@ struct SettingsView: View {
                 }
                 section("外观") {
                     toggle("沉浸歌词的背景缓慢流动", $flowing, note: "关掉后背景保持静止，更省电")
+                    divider
+                    row {
+                        label("沉浸歌词左边显示")
+                        Spacer()
+                        Picker("", selection: $turntable) {
+                            Text("封面").tag(false)
+                            Text("唱机").tag(true)
+                        }
+                        .pickerStyle(.segmented).labelsHidden().frame(width: 130)
+                    }
+                    divider
+                    toggle("暂停时画面沉下去", $pauseDim, note: "暂停后沉浸歌词的背景慢慢变暗、颜色变淡、流动放慢")
+                        .onChange(of: pauseDim) { _ in store.motionChanged() }
+                    divider
+                    toggle("唱片转动有惯性", $inertia, note: "暂停时唱片慢慢停下，播放时慢慢转起来")
+                        .onChange(of: inertia) { _ in store.motionChanged() }
+                    divider
+                    toggle("侧边栏随封面微微变色", $sidebarTint)
                 }
                 section("联网") {
                     toggle("自动获取歌手照片", $photos, note: "从维基百科查找，只在打开歌手页面时进行")

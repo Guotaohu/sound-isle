@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var mouseMonitor: Any?
     private var hideAfterFullScreen = false
     private var settingsWindow: NSWindow?
+    private var menuBarPlayer: MenuBarPlayer?
 
     #if SPARKLE_UPDATES
     private var updater: SPUStandardUpdaterController?
@@ -60,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         #endif
         installMenus()
+        menuBarPlayer = MenuBarPlayer(store: store) { [weak self] in
+            self?.showWindow(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         // Keyboard: handled here so it works wherever the focus is, except while typing in a text field.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.window else { return event }

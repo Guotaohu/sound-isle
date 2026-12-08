@@ -211,7 +211,7 @@ struct RootView: View {
         .frame(width: 184)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(WindowDragArea())
-        .background(Color.black.opacity(0.34).ignoresSafeArea())
+        .background(SidebarTint(store: store).ignoresSafeArea())
     }
 
     private func selected(_ item: Shelf) -> Bool {
@@ -260,8 +260,38 @@ struct RootView: View {
                 group.leave()
             }
         }
-        group.notify(queue: .main) { store.importMusic(files.urls) }
+        group.notify(queue: .main) {
+            // A song dragged out of 声屿 and dropped back in is already in the library: nothing to say.
+            let known = Set(store.tracks.map(\.path))
+            let urls = files.urls
+            if !urls.isEmpty, urls.allSatisfy({ known.contains($0.path) }) { return }
+            store.importMusic(urls)
+        }
         return true
+    }
+}
+
+/// The dark sidebar, with a faint breath of the playing cover's colour that fades from one song to the next.
+private struct SidebarTint: View {
+    @ObservedObject var store: PlayerStore
+    @AppStorage(Preference.sidebarTint) private var tinted = true
+
+    var body: some View {
+        let cover = store.current.flatMap { store.artwork(for: $0) }
+        ZStack {
+            Color.black.opacity(0.34)
+            if tinted, let cover {
+                let shade = CoverLook.of(cover, store: store).shades[0]
+                LinearGradient(colors: [Color(hue: shade.hue, saturation: 0.35 + shade.saturation * 0.3, brightness: 0.42).opacity(0.16),
+                                        Color(hue: shade.hue, saturation: 0.3, brightness: 0.3).opacity(0.06)],
+                               startPoint: .top, endPoint: .bottom)
+                    .id(cover)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 1.2), value: cover)
+        .animation(.easeInOut(duration: 0.4), value: tinted)
+        .allowsHitTesting(false)
     }
 }
 
@@ -315,12 +345,19 @@ struct LibraryBrowser: View {
                 HStack {
                     heading("专辑", "\(store.albums.count) 张")
                     Spacer()
-                    Picker("专辑显示方式", selection: $store.coverFlow) {
-                        Label("网格", systemImage: "square.grid.2x2").tag(false)
-                        Label("封面流", systemImage: "rectangle.on.rectangle.angled").tag(true)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width: 146)
+                    Picker("专辑显示方式", selection: Binding(
+                        get: { store.albumTimeline ? 2 : (store.coverFlow ? 1 : 0) },
+                        set: { value in
+                            store.albumTimeline = value == 2
+                            store.coverFlow = value == 1
+                        })) {
+                        Label("网格", systemImage: "square.grid.2x2").tag(0)
+                        Label("封面流", systemImage: "rectangle.on.rectangle.angled").tag(1)
+                        Label("年代", systemImage: "calendar").tag(2)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width: 210)
                 }
-                if store.coverFlow, !store.albums.isEmpty { AlbumFlow(store: store, albums: store.albums) }
+                if store.albumTimeline, !store.albums.isEmpty { YearTimeline(store: store) }
+                else if store.coverFlow, !store.albums.isEmpty { AlbumFlow(store: store, albums: store.albums) }
                 else { albumGrid(store.albums) }
             case .artists:
                 heading("歌手", "\(store.artists.count) 位")
@@ -417,11 +454,12 @@ struct LibraryBrowser: View {
         if let first = album.tracks.first { store.play(first.id, in: album.tracks) }
     }
 
-    private func songs(_ songs: [Track]) -> some View {
+    /// `queue`: what plays after a song is chosen (the whole album, when only one disc is listed here).
+    private func songs(_ songs: [Track], queue: [Track]? = nil) -> some View {
         LazyVStack(alignment: .leading, spacing: 1) {
             if songs.isEmpty { blank("这里还没有歌曲") }
             ForEach(songs) { song in
-                SongRow(store: store, song: song, list: songs)
+                SongRow(store: store, song: song, list: queue ?? songs)
                 Divider().opacity(0.18).padding(.horizontal, 10)
             }
         }
@@ -453,7 +491,14 @@ struct LibraryBrowser: View {
                 ("发行年份", album.year ?? ""), ("流派", album.tracks.compactMap(\.genre).first ?? ""),
                 ("唱片公司", album.tracks.compactMap(\.label).first ?? ""),
             ])
-            songs(album.tracks)
+            if let discs = album.discs {
+                ForEach(discs, id: \.number) { disc in
+                    DiscHeading(number: disc.number, count: disc.tracks.count)
+                    songs(disc.tracks, queue: album.tracks)
+                }
+            } else {
+                songs(album.tracks)
+            }
         }
     }
 
@@ -627,6 +672,13 @@ struct SongActions: View {
     }
 }
 
+/// What a song carries when it is dragged out of 声屿: the music file.
+func songDragItem(_ song: Track) -> NSItemProvider {
+    let provider = NSItemProvider(contentsOf: song.url) ?? NSItemProvider()
+    provider.suggestedName = song.url.deletingPathExtension().lastPathComponent
+    return provider
+}
+
 private struct SongRow: View {
     @ObservedObject var store: PlayerStore
     let song: Track
@@ -672,6 +724,8 @@ private struct SongRow: View {
             .help("更多")
         }
         .contextMenu { SongActions(store: store, song: song, list: list) }
+        // Drag a song out to Finder, Mail, WeChat…: the music file itself goes along.
+        .onDrag { songDragItem(song) }
         .padding(.horizontal, 9).frame(height: 48)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .fill(Color.white.opacity(selected ? 0.075 : hovering ? 0.045 : 0)))

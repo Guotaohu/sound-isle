@@ -41,12 +41,24 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var artists: [Artist] = []
     @Published private(set) var currentID: UUID? = nil { didSet { updateActiveLine() } }
     @Published private(set) var queue: [UUID] = []
-    @Published private(set) var playing = false
+    @Published private(set) var playing = false { didSet { if playing != oldValue { motionChanged() } } }
     @Published private(set) var loadingAudio = false
     /// The playback time lives in its own small object. It changes about seven times a second while
     /// music plays; only the time label, the progress bar and the spinning disc watch it, so the
     /// library, lists and covers are no longer redrawn on every tick.
     let clock = PlaybackClock()
+    /// Turning discs: speed up when the music starts, slow down to a stop when it pauses.
+    let spin = EasedClock()
+    /// Pace of the flowing immersive background: slower while paused.
+    let pace = EasedClock(rate: 1)
+    /// The album selected in the cover flow is turned over to show its back.
+    @Published var flowFlipped = false
+    /// The cover flow is spinning to a random album.
+    @Published private(set) var flowSpinning = false
+    private var spinTask: Task<Void, Never>?
+    @Published var albumTimeline = UserDefaults.standard.bool(forKey: "albumTimeline") {
+        didSet { UserDefaults.standard.set(albumTimeline, forKey: "albumTimeline") }
+    }
     private(set) var position: Double {
         get { clock.position }
         set { clock.position = newValue; updateActiveLine() }
@@ -72,7 +84,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// Full-window cover flow.
     @Published var flowStage = false
     /// Album selected in the cover flow (shared by the inline flow and the full-window stage).
-    @Published var flowIndex = 0
+    @Published var flowIndex = 0 { didSet { if flowIndex != oldValue { flowFlipped = false } } }
     @Published var lyricsPanel: Bool = true
     @Published var lyricsDialog: Bool = false
     @Published var queueDialog: Bool = false
@@ -133,6 +145,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             Task { @MainActor in self?.tick() }
         }
         installMediaKeys()
+        motionChanged()
     }
 
     func track(_ id: UUID) -> Track? { byID[id] }
@@ -387,7 +400,17 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     var flowVisible: Bool { flowStage || (!immersive && shelf == .albums && coverFlow && query.isEmpty && !albums.isEmpty) }
     var flowAlbum: Album? { albums.isEmpty ? nil : albums[min(max(flowIndex, 0), albums.count - 1)] }
 
+    /// Ease the discs and the background toward the playing / paused state.
+    func motionChanged() {
+        let heavy = Preference.flag(Preference.discInertia)
+        spin.setRate(playing ? 1 : 0, tau: heavy ? (playing ? 0.45 : 0.7) : 0.001)
+        let dim = Preference.flag(Preference.pauseDim)
+        pace.setRate(playing || !dim ? 1 : 0.25, tau: 1.2)
+    }
+
     func moveFlow(_ step: Int) {
+        spinTask?.cancel()
+        flowSpinning = false
         guard !albums.isEmpty else { return }
         flowIndex = min(max(flowIndex + step, 0), albums.count - 1)
     }
@@ -396,6 +419,42 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard let first = id ?? album.tracks.first?.id else { return }
         if currentID == first, playing || loadingAudio { return }
         play(first, in: album.tracks)
+    }
+
+    /// Spin the cover flow like a record crate: fast at first, slowing down, and stop on a random album, then play it.
+    func spinToRandomAlbum() {
+        guard albums.count > 1, !flowSpinning else { return }
+        let start = min(max(flowIndex, 0), albums.count - 1)
+        var target = Int.random(in: 0..<albums.count)
+        if target == start { target = (target + 1 + Int.random(in: 0..<(albums.count - 1))) % albums.count }
+        // Path: big strides while it is fast, then the last eight albums one by one.
+        let direction = target > start ? 1 : -1
+        let distance = abs(target - start)
+        let slow = min(distance, 8)
+        var path: [Int] = []
+        var spot = start
+        let fastEnd = target - direction * slow
+        while spot != fastEnd {
+            spot += direction * min(5, abs(fastEnd - spot))
+            path.append(spot)
+        }
+        for _ in 0..<slow { spot += direction; path.append(spot) }
+        let slowDelays = [0.09, 0.11, 0.14, 0.18, 0.23, 0.29, 0.37, 0.48]
+        flowFlipped = false
+        flowSpinning = true
+        spinTask = Task { [weak self] in
+            for (n, index) in path.enumerated() {
+                let remaining = path.count - n
+                let delay = remaining <= slow ? slowDelays[slowDelays.count - remaining] : 0.06
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                self.flowIndex = index
+            }
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.flowSpinning = false
+            if let album = self.flowAlbum { self.playAlbum(album) }
+        }
     }
 
     /// Point the cover flow at the album that is playing, if any.

@@ -319,6 +319,9 @@ private struct ScrollObserver: NSViewRepresentable {
 struct ImmersiveLyrics: View {
     @ObservedObject var store: PlayerStore
     @AppStorage(Preference.flowingBackground) private var flowing = true
+    @AppStorage(Preference.pauseDim) private var pauseDim = true
+    @AppStorage(Preference.turntable) private var turntable = false
+    @Environment(\.accessibilityReduceMotion) private var motionOff
 
     var body: some View {
         let hasLyrics = store.currentLyrics != nil
@@ -327,6 +330,11 @@ struct ImmersiveLyrics: View {
                 Button { store.immersive = false } label: { Label("返回", systemImage: "chevron.down") }
                     .buttonStyle(PillButtonStyle()).help("收起（Esc）")
                 Spacer()
+                Button {
+                    withAnimation(motionOff ? nil : .spring(response: 0.55, dampingFraction: 0.88)) { turntable.toggle() }
+                } label: { Image(systemName: turntable ? "photo" : "opticaldisc") }
+                    .buttonStyle(PillButtonStyle())
+                    .help(turntable ? "换成封面" : "换成唱机").accessibilityLabel(turntable ? "换成封面" : "换成唱机")
                 Button { NSApp.keyWindow?.toggleFullScreen(nil) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     .buttonStyle(PillButtonStyle()).help("全屏").accessibilityLabel("全屏")
             }
@@ -362,20 +370,30 @@ struct ImmersiveLyrics: View {
             }
         }
         .foregroundColor(.white)
-        .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: flowing)
+        .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: flowing,
+                        pace: store.pace, dimmed: pauseDim && store.current != nil && !store.playing && !store.loadingAudio)
         .animation(.easeInOut(duration: 0.35), value: hasLyrics)
     }
 
     private func record(width: CGFloat) -> some View {
         VStack(spacing: 16) {
-            Button { store.immersive = false } label: {
-                Cover(image: store.image(store.current.flatMap { store.artwork(for: $0) }), radius: 21)
-                    .frame(width: width)
-                    .shadow(color: .black.opacity(0.4), radius: 30, y: 14)
+            ZStack {
+                if turntable {
+                    Turntable(store: store, image: store.thumbnail(store.current.flatMap { store.artwork(for: $0) }, side: Int(width)))
+                        .frame(width: width, height: width)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                } else {
+                    Button { store.immersive = false } label: {
+                        Cover(image: store.image(store.current.flatMap { store.artwork(for: $0) }), radius: 21)
+                            .frame(width: width)
+                            .shadow(color: .black.opacity(0.4), radius: 30, y: 14)
+                    }
+                    .buttonStyle(.plain)
+                    .help("收起沉浸歌词")
+                    .accessibilityLabel("收起沉浸歌词")
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
             }
-            .buttonStyle(.plain)
-            .help("收起沉浸歌词")
-            .accessibilityLabel("收起沉浸歌词")
             if let song = store.current {
                 Text(song.title).font(.system(size: 31, weight: .bold)).lineLimit(2)
                 HStack(spacing: 7) {

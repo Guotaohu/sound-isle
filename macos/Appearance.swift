@@ -207,6 +207,8 @@ struct MovingCoverBackdrop: View {
     @Environment(\.colorScheme) var scheme
     @Environment(\.accessibilityReduceMotion) var motionOff
     var animated = true
+    /// When given, the flow follows this clock (slower while paused) instead of the wall clock.
+    var pace: EasedClock? = nil
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motionOff || !animated)) { tick in
@@ -219,7 +221,8 @@ struct MovingCoverBackdrop: View {
     private func scene(at date: Date) -> some View {
         let light = scheme == .light
         let ground = shades[0].color(light: light, ground: true)
-        let time: Double = (motionOff || !animated) ? 0 : date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 36_000)
+        let time: Double = (motionOff || !animated) ? 0
+            : (pace?.value(at: date) ?? date.timeIntervalSinceReferenceDate).truncatingRemainder(dividingBy: 36_000)
         return ZStack {
             ground
             if let wash {
@@ -305,23 +308,30 @@ struct ArtworkPalette: ViewModifier {
     let cover: String?
     let store: PlayerStore
     let animated: Bool
+    var pace: EasedClock? = nil
+    /// Paused: the light is turned down — darker, paler. Eased slowly in and out.
+    var dimmed = false
 
     func body(content: Content) -> some View {
         content.background(
             ZStack {
                 let look = CoverLook.of(cover, store: store)
-                MovingCoverBackdrop(shades: look.shades, wash: look.wash, animated: animated)
+                MovingCoverBackdrop(shades: look.shades, wash: look.wash, animated: animated, pace: pace)
                     .id(cover ?? "none")
                     .transition(.opacity)
             }
             .animation(.easeInOut(duration: 0.6), value: cover)
+            .saturation(dimmed ? 0.55 : 1)
+            .overlay(Color.black.opacity(dimmed ? 0.3 : 0).allowsHitTesting(false))
+            .animation(.easeInOut(duration: 1.6), value: dimmed)
             .ignoresSafeArea()
         )
     }
 }
 
 extension View {
-    func artworkPalette(_ cover: String?, store: PlayerStore, animated: Bool = true) -> some View {
-        modifier(ArtworkPalette(cover: cover, store: store, animated: animated))
+    func artworkPalette(_ cover: String?, store: PlayerStore, animated: Bool = true,
+                        pace: EasedClock? = nil, dimmed: Bool = false) -> some View {
+        modifier(ArtworkPalette(cover: cover, store: store, animated: animated, pace: pace, dimmed: dimmed))
     }
 }

@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 /// Reads the space it is given and lays the control bar out for it.
@@ -46,6 +47,7 @@ struct TransportBar: View {
                              store.immersive ? "收起沉浸歌词" : "沉浸歌词") { store.immersive.toggle() }
                 playerButton("list.bullet", "播放队列") { store.queueDialog = true }
                 if roomy {
+                    AirPlayButton().frame(width: 18, height: 20).help("选择播放设备（AirPlay）")
                     HStack(spacing: 6) {
                         Image(systemName: store.volume > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -122,6 +124,19 @@ struct TransportBar: View {
         Button(action: action) { Image(systemName: icon).font(.system(size: 13)).frame(width: 18, height: 20).contentShape(Rectangle()) }
             .buttonStyle(PressGlyphStyle()).foregroundColor(.secondary).help(label).accessibilityLabel(label)
     }
+}
+
+/// The system AirPlay / output picker: speakers, headphones, HomePod, Apple TV.
+struct AirPlayButton: NSViewRepresentable {
+    func makeNSView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.isRoutePickerButtonBordered = false
+        picker.setRoutePickerButtonColor(.secondaryLabelColor, for: .normal)
+        picker.setRoutePickerButtonColor(.labelColor, for: .normalHighlighted)
+        picker.setRoutePickerButtonColor(.white, for: .active)
+        return picker
+    }
+    func updateNSView(_ view: AVRoutePickerView, context: Context) {}
 }
 
 /// Time and progress bar: the only part of the control bar that redraws while the music plays.
