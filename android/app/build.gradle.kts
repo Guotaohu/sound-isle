@@ -56,7 +56,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
         freeCompilerArgs += listOf(
-            "-opt-in=androidx.media3.common.util.UnstableApi",
             "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
             "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
         )
@@ -64,6 +63,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    lint {
+        // Media3's "unstable" APIs (metadata retriever, clipping) are used on purpose.
+        disable += "UnsafeOptInUsageError"
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
