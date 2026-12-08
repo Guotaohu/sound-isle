@@ -161,7 +161,7 @@ func simplified(_ value: String) -> String {
 func identity(_ value: String) -> String { folded(simplified(value)) }
 
 /// Pinyin of a name without tones or spaces, and its initials: "陈奕迅" → ("chenyixun", "cyx").
-func pinyin(_ value: String) -> (full: String, initials: String) {
+func pinyinOf(_ value: String) -> (full: String, initials: String) {
     guard hasHan(value) else {
         let plain = folded(value).filter { $0.isLetter || $0.isNumber }
         return (plain, "")
@@ -189,7 +189,7 @@ struct SearchKey {
     init(_ track: Track) {
         signature = Self.signature(track)
         text = identity(track.searchText)
-        let names = [track.title, track.artist, track.album, track.albumArtist].map(pinyin)
+        let names = [track.title, track.artist, track.album, track.albumArtist].map(pinyinOf)
         pinyin = names.map(\.full).joined(separator: "|")
         initials = names.map(\.initials).joined(separator: "|")
     }
