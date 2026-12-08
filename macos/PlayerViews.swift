@@ -68,7 +68,7 @@ struct TransportBar: View {
     private var nowPlaying: some View {
         HStack(spacing: 10) {
             Button { store.immersive.toggle() } label: {
-                Cover(image: store.image(store.current.flatMap { store.artwork(for: $0) }), radius: 6).frame(width: 40)
+                Cover(image: store.thumbnail(store.current.flatMap { store.artwork(for: $0) }, side: 96), radius: 6).frame(width: 40)
             }
             .buttonStyle(.plain)
             .help(store.immersive ? "收起沉浸歌词" : "展开沉浸歌词")
@@ -278,7 +278,7 @@ struct QueueSheet: View {
 
     private func row(_ song: Track, current: Bool) -> some View {
         HStack(spacing: 11) {
-            Cover(image: store.image(store.artwork(for: song)), radius: 5).frame(width: 36)
+            Cover(image: store.thumbnail(store.artwork(for: song), side: 80), radius: 5).frame(width: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.title).fontWeight(current ? .semibold : .regular).lineLimit(1)
                 Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -312,7 +312,7 @@ struct TrackDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 13) {
-                Cover(image: store.image(store.artwork(for: song)), radius: 8).frame(width: 68)
+                Cover(image: store.thumbnail(store.artwork(for: song), side: 160), radius: 8).frame(width: 68)
                 VStack(alignment: .leading) {
                     Text(song.title).font(.title2.weight(.semibold))
                     Text(song.artist + " · " + song.album).foregroundStyle(.secondary)

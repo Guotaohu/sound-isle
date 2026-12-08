@@ -17,7 +17,8 @@ struct YearTimeline: View {
     var body: some View {
         let years = grouped()
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 0) {
+            // Lazy: only the years in view are drawn, however many albums there are.
+            LazyHStack(alignment: .top, spacing: 0) {
                 ForEach(years.indices, id: \.self) { i in
                     let year = years[i]
                     let newDecade = i == 0 || years[i - 1].decade != year.decade

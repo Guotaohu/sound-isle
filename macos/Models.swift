@@ -108,7 +108,7 @@ struct Track: Identifiable, Codable, Hashable {
 
 struct Album: Identifiable {
     let id: String
-    let tracks: [Track]
+    var tracks: [Track]
     var name: String { tracks[0].album }
     var artist: String { tracks[0].albumArtist }
     var artwork: String? { tracks.lazy.compactMap(\.artwork).first }
@@ -118,7 +118,7 @@ struct Album: Identifiable {
 
 struct Artist: Identifiable {
     let id: String
-    let tracks: [Track]
+    var tracks: [Track]
     var name: String { tracks[0].artist }
     var artwork: String? { tracks.lazy.compactMap(\.artwork).first }
 }

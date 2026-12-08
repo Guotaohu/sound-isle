@@ -333,7 +333,7 @@ struct LibraryBrowser: View {
     @ViewBuilder private var screen: some View {
         let term = folded(store.query)
         if !term.isEmpty {
-            let matching = store.tracks.filter { $0.searchText.contains(term) }
+            let matching = store.search(term)
             heading("搜索结果", "\(matching.count) 首歌曲")
             songs(matching)
         } else {
@@ -375,7 +375,7 @@ struct LibraryBrowser: View {
     @ViewBuilder private var home: some View {
         if let latest = store.tracks.last, let album = store.albums.first(where: { $0.id == latest.albumID }) {
             HStack(spacing: 22) {
-                Cover(image: store.image(album.artwork), radius: 11).frame(width: 125)
+                Cover(image: store.thumbnail(album.artwork, side: 260), radius: 11).frame(width: 125)
                 VStack(alignment: .leading, spacing: 10) {
                     Label("最近导入", systemImage: "opticaldisc").font(.caption).foregroundStyle(.secondary)
                     Text(album.name).font(.system(size: 33, weight: .semibold)).lineLimit(2)
@@ -421,7 +421,7 @@ struct LibraryBrowser: View {
             ForEach(albums) { album in
                 Button { store.navigate(.album(album.id)) } label: {
                     VStack(alignment: .leading, spacing: 5) {
-                        Cover(image: store.image(album.artwork))
+                        Cover(image: store.thumbnail(album.artwork, side: 440))
                         Text(album.name).font(.headline).lineLimit(1)
                         Text(album.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -440,7 +440,7 @@ struct LibraryBrowser: View {
             ForEach(store.artists) { artist in
                 Button { store.navigate(.artist(artist.id)) } label: {
                     VStack(spacing: 7) {
-                        Cover(image: store.image(store.artistImage(artist)), radius: 160)
+                        Cover(image: store.thumbnail(store.artistImage(artist), side: 440), radius: 160)
                             .onAppear { store.wantArtistPhoto(artist) }
                         Text(artist.name).font(.headline).lineLimit(1)
                         Text("\(artist.tracks.count) 首歌曲").font(.caption).foregroundStyle(.secondary)
@@ -472,7 +472,7 @@ struct LibraryBrowser: View {
     private func albumDetail(_ album: Album) -> some View {
         VStack(alignment: .leading, spacing: 17) {
             HStack(spacing: 20) {
-                Cover(image: store.image(album.artwork)).frame(width: 136)
+                Cover(image: store.thumbnail(album.artwork, side: 280)).frame(width: 136)
                 VStack(alignment: .leading, spacing: 9) {
                     heading(album.name, "专辑")
                     Button(album.artist) {
@@ -506,7 +506,7 @@ struct LibraryBrowser: View {
         let albums = store.albums.filter { album in album.tracks.contains { $0.artistID == artist.id } }
         return VStack(alignment: .leading, spacing: 17) {
             HStack(spacing: 20) {
-                Cover(image: store.image(store.artistImage(artist)), radius: 110).frame(width: 125)
+                Cover(image: store.thumbnail(store.artistImage(artist), side: 260), radius: 110).frame(width: 125)
                     .onAppear { store.wantArtistPhoto(artist) }
                 VStack(alignment: .leading, spacing: 9) {
                     heading(artist.name, "歌手")
@@ -567,7 +567,7 @@ struct LibraryBrowser: View {
         .background(
             ZStack {
                 shape.fill(Color.white.opacity(0.045))
-                if open { ProfileBackdrop(image: store.image(picture)).transition(.opacity) }
+                if open { ProfileBackdrop(image: store.thumbnail(picture, side: 400)).transition(.opacity) }
             }
         )
         .clipShape(shape)
@@ -698,7 +698,7 @@ private struct SongRow: View {
                         }
                     }
                     .font(.system(size: 11)).frame(width: 17)
-                    Cover(image: store.image(store.artwork(for: song)), radius: 6).frame(width: 34)
+                    Cover(image: store.thumbnail(store.artwork(for: song), side: 80), radius: 6).frame(width: 34)
                     Text(song.title).fontWeight(selected ? .semibold : .regular)
                         .foregroundColor(selected ? Theme.accent : .primary).lineLimit(1)
                     if store.offline.contains(song.id) {

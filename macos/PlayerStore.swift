@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Combine
+import ImageIO
 import MediaPlayer
 
 enum RepeatMode: Int, CaseIterable {
@@ -117,10 +118,17 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let line = currentLyrics?.index(at: clock.position)
         if line != activeLine { activeLine = line }
     }
-    var currentAlbum: Album? { current.flatMap { song in albums.first { $0.id == song.albumID } } }
+    var currentAlbum: Album? { current.flatMap { song in albumIndex[song.albumID].map { albums[$0] } } }
+    private var albumIndex: [String: Int] = [:]
+    private var artistIndex: [String: Int] = [:]
+    private var searchIndex: [UUID: String] = [:]
+    private var saveTask: Task<Void, Never>?
+    private var saveGeneration = 0
+    private let writer = LibraryWriter()
 
     override init() {
         super.init()
+        images.countLimit = 900
         do {
             try LibraryDisk.prepare()
             tracks = try LibraryDisk.read()
@@ -132,7 +140,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
            let known = try? JSONDecoder().decode([String: WikiProfile].self, from: raw) { profiles = known }
         artistPhotos = UserDefaults.standard.dictionary(forKey: "artistPhotos") as? [String: String] ?? [:]
         reindex()
-        refreshAvailability()
+        refreshAvailabilityLater()
         watchDrives()
         repairGarbledNames()
         if Preference.flag(Preference.resumeLastTrack),
@@ -149,7 +157,14 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func track(_ id: UUID) -> Track? { byID[id] }
-    func artwork(for track: Track) -> String? { track.artwork ?? albums.first { $0.id == track.albumID }?.artwork }
+    func artwork(for track: Track) -> String? {
+        track.artwork ?? albumIndex[track.albumID].flatMap { albums[$0].artwork }
+    }
+
+    /// Search over a folded copy of each song's names, prepared once instead of on every keystroke.
+    func search(_ term: String) -> [Track] {
+        tracks.filter { searchIndex[$0.id]?.contains(term) == true }
+    }
 
     func image(_ name: String?) -> NSImage? {
         guard let name, !name.contains("/") else { return nil }
@@ -160,24 +175,43 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     /// A square copy of a cover at about the size it is drawn, cached. Moving full-size covers
-    /// (often 3000 px) in 3D every frame is what made the cover flow stutter.
+    /// (often 3000 px) in 3D every frame is what made the cover flow stutter. The file is decoded straight
+    /// to the small size (ImageIO), so a long list of covers never holds the full-size pictures in memory.
     func thumbnail(_ name: String?, side: Int) -> NSImage? {
-        guard let name, let full = image(name) else { return nil }
+        guard let name, !name.contains("/") else { return nil }
         let side = max(64, min(side, 1200))
         let key = "\(name)#\(side)" as NSString
         if let cached = images.object(forKey: key) { return cached }
+        let url = LibraryDisk.artwork.appendingPathComponent(name)
+        var source: CGImage?
+        if let file = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let info = CGImageSourceCopyPropertiesAtIndex(file, 0, nil) as? [CFString: Any]
+            let width = (info?[kCGImagePropertyPixelWidth] as? Int) ?? side
+            let height = (info?[kCGImagePropertyPixelHeight] as? Int) ?? side
+            // Big enough that the shorter edge still covers the square.
+            let longest = Int(Double(side) * Double(max(width, height)) / Double(max(1, min(width, height))))
+            source = CGImageSourceCreateThumbnailAtIndex(file, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(side, longest),
+            ] as CFDictionary)
+        }
+        let picture: NSImage
+        if let source { picture = NSImage(cgImage: source, size: NSSize(width: source.width, height: source.height)) }
+        else if let full = image(name) { picture = full }
+        else { return nil }
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return full }
-        let size = full.size
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return picture }
+        let size = picture.size
         let scale = max(CGFloat(side) / max(size.width, 1), CGFloat(side) / max(size.height, 1))
         let drawn = NSSize(width: size.width * scale, height: size.height * scale)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         context.imageInterpolation = .high
-        full.draw(in: NSRect(x: (CGFloat(side) - drawn.width) / 2, y: (CGFloat(side) - drawn.height) / 2,
-                             width: drawn.width, height: drawn.height))
+        picture.draw(in: NSRect(x: (CGFloat(side) - drawn.width) / 2, y: (CGFloat(side) - drawn.height) / 2,
+                                width: drawn.width, height: drawn.height))
         NSGraphicsContext.restoreGraphicsState()
         let small = NSImage(size: NSSize(width: side, height: side))
         small.addRepresentation(bitmap)
@@ -194,12 +228,34 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func reindex() {
         byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        searchIndex = Dictionary(tracks.map { ($0.id, $0.searchText) }, uniquingKeysWith: { first, _ in first })
         albums = Dictionary(grouping: tracks, by: \.albumID).map { id, rows in
             Album(id: id, tracks: rows.sorted(by: Self.albumOrder))
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         artists = Dictionary(grouping: tracks, by: \.artistID).map { id, rows in
             Artist(id: id, tracks: rows.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        albumIndex = Dictionary(albums.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        artistIndex = Dictionary(artists.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// A change that leaves a song in the same place (a favourite, lyrics, a timing offset…): swap the one
+    /// song everywhere it appears instead of regrouping and resorting the whole library.
+    private func patch(_ song: Track) {
+        byID[song.id] = song
+        searchIndex[song.id] = song.searchText
+        if let a = albumIndex[song.albumID], let t = albums[a].tracks.firstIndex(where: { $0.id == song.id }) {
+            albums[a].tracks[t] = song
+        }
+        if let a = artistIndex[song.artistID], let t = artists[a].tracks.firstIndex(where: { $0.id == song.id }) {
+            artists[a].tracks[t] = song
+        }
+    }
+
+    private static func samePlace(_ a: Track, _ b: Track) -> Bool {
+        a.albumID == b.albumID && a.artistID == b.artistID && a.title == b.title && a.album == b.album
+            && a.artist == b.artist && a.albumArtist == b.albumArtist && a.disc == b.disc
+            && a.trackNumber == b.trackNumber && a.artwork == b.artwork && a.year == b.year
     }
 
     private static func albumOrder(_ left: Track, _ right: Track) -> Bool {
@@ -208,10 +264,28 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return left.title.localizedStandardCompare(right.title) == .orderedAscending
     }
 
+    /// Saving happens a moment later and off the main thread, so a click never waits for the disk;
+    /// several quick changes are written once.
     private func save() {
         guard safeToWrite else { problem = AppProblem("音乐库资料暂不可写入。"); return }
-        do { try LibraryDisk.write(tracks) }
-        catch { problem = AppProblem("保存音乐库失败。\n\(error.localizedDescription)") }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.saveTask = nil
+            self.saveGeneration += 1
+            let snapshot = self.tracks, generation = self.saveGeneration
+            do { try await self.writer.write(snapshot, generation: generation) }
+            catch { self.problem = AppProblem("保存音乐库失败。\n\(error.localizedDescription)") }
+        }
+    }
+
+    /// Write anything still waiting, right now (when quitting).
+    func flushSave() {
+        guard safeToWrite else { return }
+        saveTask?.cancel()
+        saveTask = nil
+        try? LibraryDisk.write(tracks)
     }
 
     func chooseMusic(folders: Bool = false) {
@@ -238,11 +312,24 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 problem = AppProblem("没有找到新的音乐文件。")
                 return
             }
-            var newTracks: [Track] = []
-            for (index, file) in files.enumerated() {
-                importing = "正在导入 \(index + 1) / \(files.count)"
-                let track = await Task.detached(priority: .userInitiated) { await Media.inspect(file) }.value
-                newTracks.append(track)
+            // Several songs at once (tags, covers and audio details are read in parallel), kept in folder order.
+            importing = "正在导入 0 / \(files.count)"
+            let newTracks: [Track] = await withTaskGroup(of: (Int, Track).self) { group in
+                var found = [Track?](repeating: nil, count: files.count)
+                var next = 0, done = 0
+                func start() {
+                    let index = next
+                    next += 1
+                    group.addTask(priority: .userInitiated) { (index, await Media.inspect(files[index])) }
+                }
+                for _ in 0..<min(6, files.count) { start() }
+                while let (index, track) = await group.next() {
+                    found[index] = track
+                    done += 1
+                    self.importing = "正在导入 \(done) / \(files.count)"
+                    if next < files.count { start() }
+                }
+                return found.compactMap { $0 }
             }
             tracks.append(contentsOf: newTracks)
             reindex()
@@ -295,7 +382,22 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // kept by the app. They are shown dimmed, skipped by "next", and play again as soon as it is back.
 
     private func refreshAvailability() {
-        offline = Set(tracks.filter { !FileManager.default.fileExists(atPath: $0.path) }.map(\.id))
+        offline = Self.missing(tracks)
+    }
+
+    /// Same check, but off the main thread (at launch, so the window appears without waiting for the disks).
+    private func refreshAvailabilityLater() {
+        let songs = tracks.map { ($0.id, $0.path) }
+        Task { [weak self] in
+            let gone = await Task.detached(priority: .utility) {
+                Set(songs.filter { !FileManager.default.fileExists(atPath: $0.1) }.map(\.0))
+            }.value
+            self?.offline = gone
+        }
+    }
+
+    private static func missing(_ tracks: [Track]) -> Set<UUID> {
+        Set(tracks.filter { !FileManager.default.fileExists(atPath: $0.path) }.map(\.id))
     }
 
     private func watchDrives() {
@@ -521,8 +623,9 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func change(_ id: UUID, _ edit: (inout Track) -> Void) {
         guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        let before = tracks[index]
         edit(&tracks[index])
-        reindex()
+        if Self.samePlace(before, tracks[index]) { patch(tracks[index]) } else { reindex() }
         save()
     }
 
@@ -792,5 +895,15 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             data[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
         }
         center.nowPlayingInfo = data
+    }
+}
+
+/// Writes the library file one save at a time, and skips a save that is older than one already written.
+actor LibraryWriter {
+    private var written = 0
+    func write(_ tracks: [Track], generation: Int) throws {
+        guard generation > written else { return }
+        try LibraryDisk.write(tracks)
+        written = generation
     }
 }
