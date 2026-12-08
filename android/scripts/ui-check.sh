@@ -8,12 +8,31 @@ problems=0
 
 shot() { sleep "${2:-1.5}"; adb exec-out screencap -p > "$shots/$1.png"; echo "screenshot $1"; }
 
+# A slow emulator sometimes shows "… isn't responding": answer "Wait" and carry on.
+dismiss_anr() {
+  if grep -q "isn't responding\|没有响应" /tmp/ui.xml 2>/dev/null; then
+    local xy
+    xy="$(python3 - <<'PY'
+import re, xml.etree.ElementTree as ET
+root = ET.parse('/tmp/ui.xml').getroot()
+for node in root.iter('node'):
+    if re.fullmatch(r'(?i)wait|等待', node.get('text') or ''):
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+)"
+    [[ -n "$xy" ]] && { adb shell input tap $xy; echo "dismissed a not-responding dialog"; sleep 2; }
+  fi
+}
+
 # Taps the first on-screen element whose text or description matches a regular expression.
 tap() {
   local pattern="$1" tries="${2:-10}"
   for _ in $(seq "$tries"); do
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
     adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+    dismiss_anr
     local xy
     xy="$(python3 - "$pattern" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
@@ -36,18 +55,25 @@ PY
   echo "::warning::could not find /$pattern/ on screen"; problems=$((problems + 1)); return 1
 }
 
+# Let the freshly booted emulator settle first.
+until [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; do sleep 2; done
+sleep 25
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1; dismiss_anr
+
 adb shell mkdir -p /sdcard/Music
 adb push "$music" /sdcard/Music/ >/dev/null
 adb shell settings put system screen_off_timeout 1800000
 adb install -r -g "$apk"
 adb logcat -c
-adb shell am start -n com.guotaohu.soundisle/.ui.MainActivity
-shot 01-welcome 4
+adb shell am start -W -n com.guotaohu.soundisle/.ui.MainActivity
+sleep 6
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1; dismiss_anr
+shot 01-welcome 3
 
 tap "添加音乐文件夹"
 sleep 3
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
-grep -o 'text="[^"]*"' /tmp/ui.xml | head -40
+grep -o 'text="[^"]*"' /tmp/ui.xml | grep -v 'text=""' | head -40
 tap "^SoundIsleTest\|" 6 || true
 sleep 2
 tap "use this folder|使用此文件夹" 6
