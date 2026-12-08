@@ -4,7 +4,7 @@ name: Check Android app on an emulator
 # folder picker, walks through the main screens and keeps a screenshot of each, and fails if the app crashes.
 on:
   push:
-    branches: [android-dev]
+    branches: [main]
     paths:
       - "android/**"
       - ".github/workflows/android-check.yml"

@@ -6,7 +6,7 @@ name: Build Android app
 # so the Mac app's automatic updates (releases/latest/download/appcast.xml) are not affected.
 on:
   push:
-    branches: [native-player, main, android-dev]
+    branches: [native-player, main]
     paths:
       - "android/**"
       - ".github/workflows/android.yml"
