@@ -305,41 +305,60 @@ struct FlowCaption: View {
         VStack(spacing: 6) {
             Text(album.name).font(.system(size: 22, weight: .bold)).lineLimit(1)
             Text(details).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-            HStack(spacing: 10) {
-                Button { store.moveFlow(-1) } label: { Image(systemName: "chevron.left") }
-                    .buttonStyle(PillButtonStyle()).disabled(store.flowIndex <= 0 || store.flowSpinning).help("上一张（←）")
-                Button { store.spinToRandomAlbum() } label: { Image(systemName: "dice") }
-                    .buttonStyle(PillButtonStyle()).disabled(store.albums.count < 2 || store.flowSpinning)
-                    .help("抽一张唱片").accessibilityLabel("抽一张唱片")
-                Button {
-                    if isCurrent { store.togglePlayback() } else { store.playAlbum(album) }
-                } label: {
-                    Label(playingHere ? "暂停" : "播放", systemImage: playingHere ? "pause.fill" : "play.fill")
-                }
-                .buttonStyle(PillButtonStyle(prominent: true))
-                if let showTracks {
-                    Button { withAnimation(.easeInOut(duration: 0.25)) { showTracks.wrappedValue.toggle() } } label: {
-                        Label(showTracks.wrappedValue ? "收起曲目" : "曲目", systemImage: "list.bullet")
+            // Wide windows get labelled buttons; when the space runs out (small window, lyrics panel open)
+            // the same buttons become icons, so nothing is ever cut off.
+            Group {
+                if #available(macOS 13, *) {
+                    ViewThatFits(in: .horizontal) {
+                        controls(compact: false, isCurrent: isCurrent, playingHere: playingHere)
+                        controls(compact: true, isCurrent: isCurrent, playingHere: playingHere)
                     }
-                    .buttonStyle(PillButtonStyle())
+                } else {
+                    controls(compact: true, isCurrent: isCurrent, playingHere: playingHere)
                 }
-                if !store.flowStage {
-                    Button { store.flowStage = true } label: { Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right") }
-                        .buttonStyle(PillButtonStyle())
-                }
-                Button("查看专辑") { store.flowStage = false; store.navigate(.album(album.id)) }
-                    .buttonStyle(PillButtonStyle())
-                Button { store.flowFlipped.toggle() } label: {
-                    Image(systemName: "rotate.3d")
-                }
-                    .buttonStyle(PillButtonStyle()).disabled(store.flowSpinning)
-                    .help(store.flowFlipped ? "翻回正面" : "翻到背面").accessibilityLabel(store.flowFlipped ? "翻回正面" : "翻到背面")
-                Button { store.moveFlow(1) } label: { Image(systemName: "chevron.right") }
-                    .buttonStyle(PillButtonStyle()).disabled(store.flowIndex >= store.albums.count - 1 || store.flowSpinning).help("下一张（→）")
             }
             .padding(.top, 8)
         }
         .multilineTextAlignment(.center)
+    }
+
+    private func controls(compact: Bool, isCurrent: Bool, playingHere: Bool) -> some View {
+        HStack(spacing: compact ? 8 : 10) {
+            Button { store.moveFlow(-1) } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(PillButtonStyle()).disabled(store.flowIndex <= 0 || store.flowSpinning).help("上一张（←）")
+            Button { store.spinToRandomAlbum() } label: { Image(systemName: "dice") }
+                .buttonStyle(PillButtonStyle()).disabled(store.albums.count < 2 || store.flowSpinning)
+                .help("抽一张唱片").accessibilityLabel("抽一张唱片")
+            Button {
+                if isCurrent { store.togglePlayback() } else { store.playAlbum(album) }
+            } label: {
+                pill(playingHere ? "暂停" : "播放", playingHere ? "pause.fill" : "play.fill", compact)
+            }
+            .buttonStyle(PillButtonStyle(prominent: true)).help(playingHere ? "暂停" : "播放")
+            if let showTracks {
+                Button { withAnimation(.easeInOut(duration: 0.25)) { showTracks.wrappedValue.toggle() } } label: {
+                    pill(showTracks.wrappedValue ? "收起曲目" : "曲目", "list.bullet", compact)
+                }
+                .buttonStyle(PillButtonStyle()).help(showTracks.wrappedValue ? "收起曲目" : "曲目")
+            }
+            if !store.flowStage {
+                Button { store.flowStage = true } label: { pill("全屏", "arrow.up.left.and.arrow.down.right", compact) }
+                    .buttonStyle(PillButtonStyle()).help("全屏")
+            }
+            Button { store.flowStage = false; store.navigate(.album(album.id)) } label: {
+                if compact { Image(systemName: "info.circle") } else { Text("查看专辑") }
+            }
+                .buttonStyle(PillButtonStyle()).help("查看专辑").accessibilityLabel("查看专辑")
+            Button { store.flowFlipped.toggle() } label: { Image(systemName: "rotate.3d") }
+                .buttonStyle(PillButtonStyle()).disabled(store.flowSpinning)
+                .help(store.flowFlipped ? "翻回正面" : "翻到背面").accessibilityLabel(store.flowFlipped ? "翻回正面" : "翻到背面")
+            Button { store.moveFlow(1) } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(PillButtonStyle()).disabled(store.flowIndex >= store.albums.count - 1 || store.flowSpinning).help("下一张（→）")
+        }
+    }
+
+    @ViewBuilder private func pill(_ title: String, _ icon: String, _ compact: Bool) -> some View {
+        if compact { Image(systemName: icon).accessibilityLabel(title) } else { Label(title, systemImage: icon) }
     }
 }
 
