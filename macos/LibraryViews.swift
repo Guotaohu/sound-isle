@@ -388,23 +388,7 @@ struct LibraryBrowser: View {
     }
 
     @ViewBuilder private var home: some View {
-        if let latest = store.tracks.last, let album = store.albums.first(where: { $0.id == latest.albumID }) {
-            HStack(spacing: 22) {
-                Cover(image: store.thumbnail(album.artwork, side: 260), radius: 11).frame(width: 125)
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("最近导入", systemImage: "opticaldisc").font(.caption).foregroundStyle(.secondary)
-                    Text(album.name).font(.system(size: 33, weight: .semibold)).lineLimit(2)
-                    Text(album.artist).foregroundStyle(.secondary)
-                    HStack {
-                        Button { playAlbum(album) } label: { Label("播放专辑", systemImage: "play.fill") }
-                            .buttonStyle(PillButtonStyle(prominent: true))
-                        Button("查看专辑") { store.navigate(.album(album.id)) }.buttonStyle(PillButtonStyle())
-                    }
-                }
-                Spacer()
-            }
-            .padding(20).artworkPalette(album.artwork, store: store, animated: false)
-            .clipShape(RoundedRectangle(cornerRadius: 15))
+        if !store.tracks.isEmpty {
             heading("专辑", nil)
             albumGrid(Array(store.albums.prefix(8)))
             heading("最近导入", nil)
