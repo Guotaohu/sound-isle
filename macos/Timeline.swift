@@ -1,85 +1,109 @@
 import AppKit
 import SwiftUI
 
-/// Albums along a line of years: drag sideways from the nineties to now. Each year carries its covers;
-/// decades get a quiet heading. Albums without a year wait at the end.
+/// Albums along a line of years, read like lines of text: the line runs left to right and wraps onto the
+/// next row when the width is full, so the page grows downward and fills the window instead of scrolling
+/// sideways. Each year gets a dot on the line and its number above; decades get a quiet heading where
+/// they begin. Albums without a year wait at the end.
 struct YearTimeline: View {
     @ObservedObject var store: PlayerStore
-    private let cover: CGFloat = 118
-    private let column: CGFloat = 142
+    @Environment(\.plannedWidth) private var plannedWidth
+    private let spacing: CGFloat = 22
 
-    private struct Year: Identifiable {
-        let id: Int          // the year, or Int.max for "unknown"
-        let albums: [Album]
-        var decade: Int? { id == .max ? nil : id / 10 * 10 }
+    /// One album in its place on the line, with what it starts: a new year, a new decade.
+    private struct Stop: Identifiable {
+        let album: Album
+        let year: Int            // the year, or Int.max for "unknown"
+        let startsYear: Bool
+        let startsDecade: Bool
+        var id: Album.ID { album.id }
+        var decade: Int? { year == .max ? nil : year / 10 * 10 }
+    }
+
+    /// A fixed column count for the width the page is heading to, as in the album grid, so the rows
+    /// don't reflow halfway through the lyrics panel animation. Covers a little larger than the grid's.
+    private var count: Int {
+        let usable = min(plannedWidth, 1240) - 44
+        return max(2, Int((usable + spacing) / (140 + spacing)))
     }
 
     var body: some View {
-        let years = grouped()
-        ScrollView(.horizontal, showsIndicators: false) {
-            // Lazy: only the years in view are drawn, however many albums there are.
-            LazyHStack(alignment: .top, spacing: 0) {
-                ForEach(years.indices, id: \.self) { i in
-                    let year = years[i]
-                    let newDecade = i == 0 || years[i - 1].decade != year.decade
-                    yearColumn(year, newDecade: newDecade)
-                }
+        let stops = line()
+        let count = count
+        // Lazy: only the rows in view are drawn, however many albums there are.
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 60, maximum: 240), spacing: spacing, alignment: .top),
+                                 count: count),
+                  alignment: .leading, spacing: 34) {
+            ForEach(stops.indices, id: \.self) { i in
+                let column = i % count
+                cell(stops[i],
+                     continues: column < count - 1 && i < stops.count - 1,
+                     continued: column > 0)
             }
-            .padding(.horizontal, 6)
-            .padding(.bottom, 12)
         }
-        .padding(.top, 6)
+        .padding(.top, 10)
     }
 
-    private func grouped() -> [Year] {
+    private func line() -> [Stop] {
         let byYear = Dictionary(grouping: store.albums) { $0.releaseYear ?? .max }
-        return byYear.keys.sorted().map { key in
-            Year(id: key, albums: byYear[key]!.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+        var stops: [Stop] = []
+        for year in byYear.keys.sorted() {
+            let albums = byYear[year]!.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            let decade: Int? = year == .max ? nil : year / 10 * 10
+            let newDecade = stops.last.map { $0.decade != decade } ?? true
+            for (n, album) in albums.enumerated() {
+                stops.append(Stop(album: album, year: year, startsYear: n == 0, startsDecade: n == 0 && newDecade))
+            }
+        }
+        return stops
+    }
+
+    private func cell(_ stop: Stop, continues: Bool, continued: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Decade heading, only where a new decade begins. Verbatim, so 1990 is never written "1.990".
+            Text(verbatim: stop.startsDecade ? (stop.decade.map { "\($0) 年代" } ?? "年份未知") : " ")
+                .font(.system(size: 11, weight: .semibold)).tracking(1.2)
+                .foregroundStyle(.secondary)
+                .frame(height: 16, alignment: .leading)
+            Text(verbatim: stop.startsYear ? (stop.year == .max ? "—" : String(stop.year)) : " ")
+                .font(.system(size: 28, weight: .light, design: .serif).monospacedDigit())
+                .foregroundColor(.white.opacity(0.9))
+                .frame(height: 36, alignment: .leading)
+            rail(dot: stop.startsYear, continues: continues, continued: continued)
+                .padding(.top, 6).padding(.bottom, 14)
+            TimelineCover(store: store, album: stop.album)
         }
     }
 
-    private func yearColumn(_ year: Year, newDecade: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Decade heading, only where a new decade begins.
-            Text(newDecade ? (year.decade.map { "\($0) 年代" } ?? "年份未知") : " ")
-                .font(.system(size: 12, weight: .semibold)).tracking(1)
-                .foregroundStyle(.secondary)
-                .frame(height: 18, alignment: .leading)
-            Text(year.id == .max ? "—" : String(year.id))
-                .font(.system(size: 30, weight: .light, design: .serif).monospacedDigit())
-                .foregroundColor(.white.opacity(0.9))
-                .padding(.top, 2)
-            // The line of time, with a dot for this year.
-            ZStack(alignment: .leading) {
-                Rectangle().fill(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.08)],
-                                                startPoint: .leading, endPoint: .trailing))
-                    .frame(height: 1)
-                Circle().fill(Color.white.opacity(0.85)).frame(width: 7, height: 7)
+    /// The line of time under the year: a dot where a year begins; the line reaches across the gap to the
+    /// next album in the row, and fades out where the row ends so the wrap reads as a pause, not a cut.
+    private func rail(dot: Bool, continues: Bool, continued: Bool) -> some View {
+        ZStack(alignment: .leading) {
+            Rectangle()
+                .fill(LinearGradient(colors: [.white.opacity(continued || dot ? 0.2 : 0.12),
+                                              .white.opacity(continues ? 0.2 : 0)],
+                                     startPoint: .leading, endPoint: .trailing))
+                .frame(height: 1)
+                .padding(.trailing, continues ? -spacing : 0)
+            if dot {
+                Circle().fill(Color.white.opacity(0.88)).frame(width: 7, height: 7)
                     .shadow(color: .white.opacity(0.5), radius: 4)
-                    .offset(x: 1)
-            }
-            .frame(width: column, height: 12)
-            .padding(.vertical, 10)
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(year.albums) { album in TimelineCover(store: store, album: album, size: cover) }
             }
         }
-        .frame(width: column, alignment: .leading)
+        .frame(height: 9)
     }
 }
 
 private struct TimelineCover: View {
     @ObservedObject var store: PlayerStore
     let album: Album
-    let size: CGFloat
     @State private var hovering = false
 
     var body: some View {
         let playing = store.currentAlbum?.id == album.id
         Button { store.navigate(.album(album.id)) } label: {
             VStack(alignment: .leading, spacing: 5) {
-                Cover(image: store.thumbnail(album.artwork, side: Int(size * 2)), radius: 7)
-                    .frame(width: size)
+                Cover(image: store.thumbnail(album.artwork, side: 480), radius: 8)
                     .shadow(color: .black.opacity(hovering ? 0.45 : 0.25), radius: hovering ? 14 : 6, y: hovering ? 8 : 3)
                     .overlay(alignment: .bottomTrailing) {
                         if playing {
@@ -89,10 +113,9 @@ private struct TimelineCover: View {
                                 .padding(6)
                         }
                     }
-                Text(album.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Text(album.name).font(.system(size: 13, weight: .semibold)).lineLimit(1).padding(.top, 3)
                 Text(album.artist).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
-            .frame(width: size, alignment: .leading)
             .offset(y: hovering ? -3 : 0)
         }
         .buttonStyle(.plain)
