@@ -3,6 +3,7 @@ import SwiftUI
 struct LyricsPane: View {
     @ObservedObject var store: PlayerStore
     var enlarged: Bool
+    var displaySize: CGFloat? = nil
     @Environment(\.accessibilityReduceMotion) var motionOff
     @State private var following = true
     @State private var motionReady = false
@@ -14,7 +15,7 @@ struct LyricsPane: View {
 
     @AppStorage(Preference.sideLyricSize) private var sideSize = 20.0
     @AppStorage(Preference.immersiveLyricSize) private var immersiveSize = 34.0
-    private var lyricSize: CGFloat { CGFloat(enlarged ? immersiveSize : sideSize) }
+    private var lyricSize: CGFloat { displaySize ?? CGFloat(enlarged ? immersiveSize : sideSize) }
     private func lineColor(_ index: Int) -> Color {
         guard let active = store.activeLine else { return .white.opacity(enlarged ? 0.42 : 0.5) }
         if index == active { return .white }
@@ -24,13 +25,13 @@ struct LyricsPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if displaySize == nil { header }
             if store.current == nil {
                 blank("先选择一首歌曲", "music.note")
             } else if let lyrics = store.currentLyrics {
                 if lyrics.lines.isEmpty {
                     ScrollView(.vertical, showsIndicators: false) {
-                        Text(lyrics.plain).font(.system(size: enlarged ? 26 : 15, weight: enlarged ? .semibold : .regular))
+                        Text(lyrics.plain).font(.system(size: displaySize ?? (enlarged ? 26 : 15), weight: enlarged ? .semibold : .regular))
                             .foregroundStyle(.primary).lineSpacing(enlarged ? 12 : 8).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(enlarged ? 28 : 18)
                     }
@@ -321,6 +322,43 @@ struct ImmersiveLyrics: View {
     @AppStorage(Preference.flowingBackground) private var flowing = true
     @AppStorage(Preference.pauseDim) private var pauseDim = true
 
+    @State private var bigScreen = false
+    @State private var displayWindow: NSWindow?
+    @State private var enteredFullScreen = false
+    @State private var showTools = true
+    @State private var hideTask: Task<Void, Never>?
+
+    private func revealTools() {
+        hideTask?.cancel()
+        showTools = true
+        hideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) { showTools = false }
+        }
+    }
+
+    private func leaveDisplay() {
+        hideTask?.cancel()
+        bigScreen = false
+        showTools = true
+        if enteredFullScreen, let window = displayWindow, window.styleMask.contains(.fullScreen) {
+            window.toggleFullScreen(nil)
+        }
+        enteredFullScreen = false
+        displayWindow = nil
+    }
+
+    private func enterDisplay() {
+        guard let window = NSApp.keyWindow else { return }
+        displayWindow = window
+        enteredFullScreen = !window.styleMask.contains(.fullScreen)
+        bigScreen = true
+        store.immersiveBar = false
+        revealTools()
+        if enteredFullScreen { window.toggleFullScreen(nil) }
+    }
+
     var body: some View {
         let hasLyrics = store.currentLyrics != nil
         VStack(spacing: 2) {
@@ -328,27 +366,45 @@ struct ImmersiveLyrics: View {
                 Button { store.immersive = false } label: { Label("返回", systemImage: "chevron.down") }
                     .buttonStyle(PillButtonStyle()).help("收起（Esc）")
                 Spacer()
-                Button { NSApp.keyWindow?.toggleFullScreen(nil) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                    .buttonStyle(PillButtonStyle()).help("全屏").accessibilityLabel("全屏")
+                Button { bigScreen ? leaveDisplay() : enterDisplay() } label: {
+                    Label(bigScreen ? "退出大屏" : "大屏模式", systemImage: "tv")
+                }
+                .buttonStyle(PillButtonStyle())
+                if !bigScreen {
+                    Button { NSApp.keyWindow?.toggleFullScreen(nil) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                        .buttonStyle(PillButtonStyle()).help("全屏").accessibilityLabel("全屏")
+                }
             }
             .padding(.horizontal, 24)
             .frame(height: 54)
+            .frame(maxWidth: .infinity)
+            .opacity(showTools ? 1 : 0)
+            .overlay { if !showTools { Color.clear.contentShape(Rectangle()) } }
+            .accessibilityHidden(!showTools)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                guard bigScreen else { return }
+                if inside { hideTask?.cancel(); showTools = true }
+                else { revealTools() }
+            }
 
             GeometryReader { bounds in
+                let scale = min(bounds.size.width / 1440, bounds.size.height / 840)
+                let size = min(80, max(36, 48 * scale))
                 if hasLyrics {
                     HStack(spacing: 38) {
-                        record(width: min(460, bounds.size.width * 0.32, bounds.size.height * 0.68))
+                        record(width: min(bigScreen ? 820 : 460, bounds.size.width * 0.32, bounds.size.height * 0.68))
                             .frame(maxWidth: .infinity)
-                        LyricsPane(store: store, enlarged: true)
-                            .frame(width: min(760, max(240, bounds.size.width * 0.54)))
+                        LyricsPane(store: store, enlarged: true, displaySize: bigScreen ? size : nil)
+                            .frame(width: min(bigScreen ? bounds.size.width : 760, max(240, bounds.size.width * 0.54)))
                     }
                     .padding(.horizontal, bounds.size.width < 850 ? 18 : 32)
                     .padding(.bottom, 12)
                 } else {
                     // No lyrics: the cover sits in the middle on its own.
                     VStack(spacing: 22) {
-                        record(width: min(500, bounds.size.width * 0.5, bounds.size.height * 0.62))
-                        if store.current != nil {
+                        record(width: min(bigScreen ? 900 : 500, bounds.size.width * 0.5, bounds.size.height * 0.62))
+                        if store.current != nil && !bigScreen {
                             HStack(spacing: 10) {
                                 Button { store.lyricsDialog = true } label: { Label("联网搜索歌词", systemImage: "globe") }
                                     .buttonStyle(PillButtonStyle())
@@ -366,6 +422,12 @@ struct ImmersiveLyrics: View {
         .artworkPalette(store.current.flatMap { store.artwork(for: $0) }, store: store, animated: flowing,
                         pace: store.pace, dimmed: pauseDim && store.current != nil && !store.playing && !store.loadingAudio)
         .animation(.easeInOut(duration: 0.35), value: hasLyrics)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            guard bigScreen, let window = note.object as? NSWindow, window === displayWindow else { return }
+            enteredFullScreen = false
+            leaveDisplay()
+        }
+        .onDisappear { if bigScreen { leaveDisplay() } }
     }
 
     private func record(width: CGFloat) -> some View {
@@ -379,12 +441,14 @@ struct ImmersiveLyrics: View {
             .help("收起沉浸歌词")
             .accessibilityLabel("收起沉浸歌词")
             if let song = store.current {
-                Text(song.title).font(.system(size: 31, weight: .bold)).lineLimit(2)
+                Text(song.title).font(.system(size: bigScreen ? min(60, max(32, width * 0.09)) : 31, weight: .bold)).lineLimit(2)
                 HStack(spacing: 7) {
                     Button(song.artist) { store.navigate(.artist(song.artistID)) }
                     Text("·")
                     Button(song.album) { store.navigate(.album(song.albumID)) }
                 }.foregroundStyle(.secondary).buttonStyle(.plain)
+                .font(bigScreen ? .system(size: min(38, max(20, width * 0.055))) : .body)
+                .lineLimit(1)
             }
         }
         .multilineTextAlignment(.center)
