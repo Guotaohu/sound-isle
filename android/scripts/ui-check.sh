@@ -175,14 +175,13 @@ sleep 1
 
 # Drag the last song of the queue to the front.
 adb shell input keyevent KEYCODE_BACK
-adb shell am start -W -n com.guotaohu.soundisle/.ui.MainActivity --es open search >/dev/null
-sleep 2
-tap "^\|清除$" 2 || true
-tap "歌曲、专辑、歌手" 2 || true
-adb shell input text "zbz"
-sleep 2
+sleep 1
 adb shell input keyevent KEYCODE_BACK
-tap "^第二首\|"
+sleep 1
+tap "^专辑\|"
+tap "^准备中\|"
+sleep 1
+tap "^第一首\|"
 sleep 2
 tap "^\|迷你播放器$"
 sleep 1
@@ -207,7 +206,7 @@ print(' '.join(re.findall(r'text="(第.首)"', open('/tmp/ui.xml').read())))
 PY
 )"
 echo "queue after dragging: $order"
-[[ "$order" == *"第一首 第三首"* ]] || { echo "::error::Dragging did not change the queue"; failed=1; }
+[[ "$order" == *"第三首 第二首"* ]] || { echo "::error::Dragging did not change the queue"; failed=1; }
 
 # The home screen widget: placed by hand if this launcher lets us, then its button with the app gone.
 adb shell input keyevent KEYCODE_HOME
