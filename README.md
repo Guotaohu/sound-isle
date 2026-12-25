@@ -4,6 +4,8 @@
 
 <h1 align="center">声屿 Sound Isle</h1>
 
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+
 <p align="center">
   适用于 macOS 和 Android 的本地音乐播放器<br>
   按专辑整理音乐，播放整轨唱片，查看同步歌词。无需注册，支持离线播放。
