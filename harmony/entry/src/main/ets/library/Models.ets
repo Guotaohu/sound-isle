@@ -15,6 +15,13 @@ export interface TrackData {
   year: string;
   genre: string;
   format: string;
+  codec: string;
+  sampleRate: number;
+  channels: number;
+  bits: number;
+  bitRate: number;
+  /** Record company. */
+  label: string;
   art: string;
   lrc: string;
   /** A song inside a whole-album file (CUE sheet): where it sits in that file, in ms. start is -1 for ordinary files. */
@@ -76,6 +83,11 @@ export class Track {
 
   get duration(): number {
     return this.data.duration;
+  }
+
+  /** Formats the system's player can't open; they are decoded first. */
+  get needsDecoding(): boolean {
+    return ['APE', 'WMA', 'ASF', 'WV', 'AIFF', 'AIF', 'AIFC', 'CAF'].includes(this.data.format);
   }
 
   get isCuePart(): boolean {

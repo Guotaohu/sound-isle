@@ -3,6 +3,7 @@ import { Library } from '../library/Library';
 import { Album, Artist, Snapshot, Track } from '../library/Models';
 import { Playback } from '../playback/Playback';
 import { AlbumRow, AlbumTile, Cover, EmptyNote, Glyph, ListSource, PlayButtons, SectionTitle, TrackRow } from './Components';
+import { ProfileCard } from './Sheets';
 import { Palette, Ui } from './Theme';
 
 /** Room at the end of every list, so the mini player never covers the last row. */
@@ -202,6 +203,12 @@ export struct AlbumPage {
     });
   }
 
+  private facts(album: Album): string {
+    const genre = album.tracks.find((t: Track) => t.data.genre.length > 0)?.data.genre ?? '';
+    const label = album.tracks.find((t: Track) => t.data.label.length > 0)?.data.label ?? '';
+    return [genre, label].filter((s: string) => s.length > 0).join(' · ');
+  }
+
   private about(album: Album): string {
     const minutes = Math.max(1, Math.floor(album.duration / 60000));
     return (album.year > 0 ? album.year + ' · ' : '') + album.tracks.length + ' 首 · ' + minutes + ' 分钟';
@@ -228,6 +235,10 @@ export struct AlbumPage {
                 .onClick(() => Ui.open('artist', this.album!.tracks[0].artistId))
               Text(this.about(this.album)).fontSize(13).fontColor(Palette.tertiary).margin({ top: 4, bottom: 16 })
               PlayButtons({ songs: this.album.tracks })
+              Column() {
+                ProfileCard({ key1: 'album:' + this.albumId, kind: '专辑', term: this.album.name + ' ' + this.album.artist, facts: this.facts(this.album) })
+              }
+              .margin({ top: 18 })
             }
             .width('100%')
             .padding({ left: 24, right: 24, bottom: 14 })
@@ -298,6 +309,7 @@ export struct ArtistPage {
                 .layoutWeight(1)
               }
               PlayButtons({ songs: this.artist.tracks })
+              ProfileCard({ key1: 'artist:' + this.artistId, kind: '歌手', term: this.artist.name })
             }
             .alignItems(HorizontalAlign.Start)
             .width('100%')

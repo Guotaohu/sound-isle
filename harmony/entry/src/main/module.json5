@@ -21,13 +21,30 @@
         "launchType": "singleton",
         "backgroundModes": ["audioPlayback"],
         "skills": [
-          { "entities": ["entity.system.home"], "actions": ["action.system.home"] }
-        ]
+          { "entities": ["entity.system.home"], "actions": ["action.system.home"] },
+          {
+            // 「用声屿打开」 in 文件管理
+            "actions": ["ohos.want.action.viewData"],
+            "uris": [{ "scheme": "file", "type": "general.audio", "linkFeature": "FileOpen" }]
+          }
+        ],
+        "metadata": [{ "name": "ohos.ability.shortcuts", "resource": "$profile:shortcuts" }]
+      }
+    ],
+    "extensionAbilities": [
+      {
+        "name": "EntryFormAbility",
+        "srcEntry": "./ets/card/EntryFormAbility.ets",
+        "label": "$string:entry_label",
+        "description": "$string:card_desc",
+        "type": "form",
+        "metadata": [{ "name": "ohos.extension.form", "resource": "$profile:form_config" }]
       }
     ],
     "requestPermissions": [
       { "name": "ohos.permission.INTERNET" },
-      { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" }
+      { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" },
+      { "name": "ohos.permission.VIBRATE" }
     ]
   }
 }

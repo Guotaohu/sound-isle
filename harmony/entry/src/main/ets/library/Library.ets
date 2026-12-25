@@ -1,6 +1,6 @@
 import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
 import { UNKNOWN_ALBUM, UNKNOWN_ARTIST } from '../core/TextKeys';
-import { MusicServices } from '../net/MusicServices';
+import { MusicServices, WikiProfile } from '../net/MusicServices';
 import { App } from '../App';
 import { Prefs } from '../Prefs';
 import { Files } from './Files';
@@ -8,6 +8,7 @@ import { Album, Artist, Snapshot, stableId, Track, TrackData } from './Models';
 import { AUDIO, CachedMeta, EXTRA, Scanner } from './Scanner';
 
 interface LibraryFile {
+  version: number;
   tracks: TrackData[];
   meta: Record<string, CachedMeta>;
 }
@@ -17,7 +18,11 @@ interface ExtrasFile {
   years: Record<string, number>;
   covers: Record<string, string>;
   photos: Record<string, string>;
+  hidden: string[];
+  profiles: Record<string, WikiProfile>;
 }
+
+const VERSION = 2;
 
 function wait(ms: number): Promise<void> {
   return new Promise<void>((done: () => void) => {
@@ -40,6 +45,10 @@ class LibraryModel {
   @Trace folder: string = '';
   @Trace importing: boolean = false;
   @Trace notice: string = '';
+  /** Songs taken out of the library; their files stay. */
+  @Trace hidden: Set<string> = new Set();
+  /** Encyclopedia texts picked for albums ("album:…") and singers ("artist:…"). */
+  @Trace profiles: Map<string, WikiProfile> = new Map();
 
   private found: Track[] = [];
   private cache: Record<string, CachedMeta> = {};
@@ -69,7 +78,7 @@ class LibraryModel {
   }
 
   private publish(): void {
-    this.snapshot = new Snapshot(this.found, this.years, this.covers, this.photos);
+    this.snapshot = new Snapshot(this.found.filter((t: Track) => !this.hidden.has(t.id)), this.years, this.covers, this.photos);
     this.listeners.forEach((run: () => void) => run());
   }
 
@@ -112,9 +121,27 @@ class LibraryModel {
     } catch (_) {
       this.notice = '没能打开文件选择器。';
     }
-    if (uris.length === 0) {
-      return;
+    if (uris.length > 0) {
+      await this.copyIn(uris);
     }
+  }
+
+  /** 「用声屿打开」 in 文件管理: the files are copied in; gives the song to play, if it was found. */
+  async openFiles(uris: string[]): Promise<Track | null> {
+    if (this.folder.length === 0 && !await this.createFolder()) {
+      return null;
+    }
+    const inside = uris.length === 1 ? new fileUri.FileUri(uris[0]).path : '';
+    let path = inside;
+    if (!inside.startsWith(this.folder + '/')) {
+      path = (await this.copyIn(uris))[0] ?? '';
+    }
+    return this.snapshot.tracks.find((t: Track) => t.data.path === path) ?? null;
+  }
+
+  /** Copies files into the music folder and reads them; gives their new places. */
+  private async copyIn(uris: string[]): Promise<string[]> {
+    const places: string[] = [];
     this.importing = true;
     let failed = 0;
     for (const uri of uris) {
@@ -123,11 +150,14 @@ class LibraryModel {
         source = fs.openSync(uri, fs.OpenMode.READ_ONLY);
         const target = this.folder + '/' + new fileUri.FileUri(uri).name;
         if (Files.exists(target) && fs.statSync(target).size === fs.statSync(source.fd).size) {
+          places.push(target);
           continue;
         }
         const temp = this.folder + '/.import.tmp';
         await fs.copyFile(source.fd, temp);
-        fs.renameSync(temp, this.freeName(target));
+        const free = this.freeName(target);
+        fs.renameSync(temp, free);
+        places.push(free);
       } catch (_) {
         failed += 1;
       } finally {
@@ -139,6 +169,7 @@ class LibraryModel {
       this.notice = failed + ' 个文件没能导入，请检查手机剩余空间。';
     }
     await this.rescan();
+    return places;
   }
 
   /** "song.mp3" → "song 2.mp3" when another file already has that name. */
@@ -180,12 +211,35 @@ class LibraryModel {
       this.cache = scanner.cache;
       this.found = songs.map((d: TrackData) => new Track(d));
       this.publish();
-      const content: LibraryFile = { tracks: songs, meta: this.cache };
+      const content: LibraryFile = { version: VERSION, tracks: songs, meta: this.cache };
       this.write('library.json', JSON.stringify(content));
       this.findYears(false);
       this.findCovers(false);
       this.findPhotos();
     }
+  }
+
+  // Taken out by hand
+
+  hide(id: string): void {
+    this.hidden.add(id);
+    this.publish();
+    this.saveExtras();
+  }
+
+  showHidden(): void {
+    this.hidden.clear();
+    this.publish();
+    this.saveExtras();
+  }
+
+  setProfile(key: string, profile: WikiProfile | null): void {
+    if (profile === null) {
+      this.profiles.delete(key);
+    } else {
+      this.profiles.set(key, profile);
+    }
+    this.saveExtras();
   }
 
   // Favourites
@@ -307,8 +361,10 @@ class LibraryModel {
       const text = Files.readText(this.file('library.json'));
       if (text.length > 0) {
         const content = JSON.parse(text) as LibraryFile;
-        this.found = content.tracks.map((d: TrackData) => new Track(d));
-        this.cache = content.meta;
+        if (content.version === VERSION) {
+          this.found = content.tracks.map((d: TrackData) => new Track(d));
+          this.cache = content.meta;
+        }
       }
       const more = Files.readText(this.file('extras.json'));
       if (more.length > 0) {
@@ -317,6 +373,10 @@ class LibraryModel {
         Object.keys(extras.years).forEach((k: string) => this.years.set(k, extras.years[k]));
         this.readPictures(extras.covers, this.covers);
         this.readPictures(extras.photos, this.photos);
+        this.hidden = new Set(extras.hidden ?? []);
+        if (extras.profiles) {
+          Object.keys(extras.profiles).forEach((k: string) => this.profiles.set(k, extras.profiles[k]));
+        }
       }
     } catch (_) {
       // A damaged file: the next scan writes a new one.
@@ -333,7 +393,13 @@ class LibraryModel {
   }
 
   private saveExtras(): void {
-    const content: ExtrasFile = { favorites: Array.from(this.favorites), years: {}, covers: {}, photos: {} };
+    const profiles: Record<string, WikiProfile> = {};
+    this.profiles.forEach((v: WikiProfile, k: string) => {
+      profiles[k] = v;
+    });
+    const content: ExtrasFile = {
+      favorites: Array.from(this.favorites), years: {}, covers: {}, photos: {}, hidden: Array.from(this.hidden), profiles: profiles
+    };
     this.years.forEach((v: number, k: string) => {
       content.years[k] = v;
     });

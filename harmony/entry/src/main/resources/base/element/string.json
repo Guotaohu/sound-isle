@@ -1,1 +1,32 @@
-{ "string": [ { "name": "module_desc", "value": "本地音乐播放器" }, { "name": "entry_label", "value": "声屿" } ] }
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "本地音乐播放器"
+    },
+    {
+      "name": "entry_label",
+      "value": "声屿"
+    },
+    {
+      "name": "card_name",
+      "value": "正在播放"
+    },
+    {
+      "name": "card_desc",
+      "value": "看歌词、切歌、收藏"
+    },
+    {
+      "name": "shortcut_shuffle",
+      "value": "随机播放全部"
+    },
+    {
+      "name": "shortcut_favorites",
+      "value": "播放收藏"
+    },
+    {
+      "name": "shortcut_search",
+      "value": "搜索"
+    }
+  ]
+}

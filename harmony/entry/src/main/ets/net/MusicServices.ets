@@ -17,6 +17,18 @@ export class LyricCandidate {
   neteaseId: number = 0;
 }
 
+/** An encyclopedia article picked for an album or a singer. */
+export interface WikiProfile {
+  title: string;
+  extract: string;
+  link: string;
+}
+
+export interface WikiResult {
+  pageid: number;
+  title: string;
+}
+
 // The parts of each service's answers that are used.
 interface LrclibItem { trackName?: string; artistName?: string; albumName?: string; duration?: number; syncedLyrics?: string; plainLyrics?: string; }
 interface Named { name?: string; }
@@ -31,8 +43,8 @@ interface ITunesAlbum { collectionName?: string; artistName?: string; releaseDat
 interface ITunesSearch { results?: ITunesAlbum[]; }
 interface ReleaseGroup { id: string; title?: string; score?: number; }
 interface WikiThumb { source?: string; }
-interface WikiPage { title?: string; index?: number; description?: string; thumbnail?: WikiThumb; }
-interface WikiQuery { pages?: WikiPage[]; }
+interface WikiPage { title?: string; index?: number; description?: string; thumbnail?: WikiThumb; extract?: string; }
+interface WikiQuery { pages?: WikiPage[]; search?: WikiResult[]; }
 interface WikiSearch { query?: WikiQuery; }
 
 class Scored {
@@ -335,6 +347,34 @@ export class MusicServices {
       return null;
     });
     return (await MusicServices.first<string>(sources)) ?? '';
+  }
+
+  static async searchWiki(term: string, locale: string): Promise<WikiResult[]> {
+    const body = await MusicServices.get('https://' + locale + '.wikipedia.org/w/api.php?' + MusicServices.query([
+      ['action', 'query'], ['format', 'json'], ['formatversion', '2'], ['list', 'search'], ['srsearch', term], ['srlimit', '10']
+    ]));
+    return (JSON.parse(body) as WikiSearch).query?.search ?? [];
+  }
+
+  /** The introduction of an article; null when it has none. */
+  static async wikiProfile(result: WikiResult, locale: string): Promise<WikiProfile | null> {
+    const pairs = [
+      ['action', 'query'], ['format', 'json'], ['formatversion', '2'], ['prop', 'extracts'], ['exintro', '1'],
+      ['explaintext', '1'], ['redirects', '1'], ['pageids', '' + result.pageid]
+    ];
+    if (locale === 'zh') {
+      pairs.push(['variant', 'zh-cn']);
+    }
+    const body = await MusicServices.get('https://' + locale + '.wikipedia.org/w/api.php?' + MusicServices.query(pairs));
+    const page = ((JSON.parse(body) as WikiSearch).query?.pages ?? [])[0];
+    if (!page?.extract) {
+      return null;
+    }
+    const profile: WikiProfile = {
+      title: page.title ?? result.title, extract: page.extract.trim(),
+      link: 'https://' + locale + '.wikipedia.org/?curid=' + result.pageid
+    };
+    return profile;
   }
 
   private static async wikipediaPhoto(name: string, locale: string): Promise<string | null> {

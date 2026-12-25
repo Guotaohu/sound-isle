@@ -5,5 +5,7 @@
   "author": "Guotaohu",
   "main": "",
   "license": "",
-  "dependencies": {}
+  "dependencies": {
+    "libisle_codecs.so": "file:./src/main/cpp/types/libisle_codecs"
+  }
 }

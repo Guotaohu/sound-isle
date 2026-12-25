@@ -47,14 +47,14 @@ export class Lyrics {
     return lower - 1;
   }
 
-  /** Back to LRC text, for keeping found lyrics on disk. */
-  toLrc(): string {
+  /** Back to LRC text, for keeping found lyrics on disk; shift moves every line, in seconds. */
+  toLrc(shift: number = 0): string {
     if (this.lines.length === 0) {
       return this.plain;
     }
     const out: string[] = [];
     for (const line of this.lines) {
-      const centis = Math.round(line.time * 100);
+      const centis = Math.round(Math.max(0, line.time + shift) * 100);
       const stamp = '[' + two(Math.floor(centis / 6000)) + ':' + two(Math.floor(centis / 100) % 60) + '.' + two(centis % 100) + ']';
       for (const part of line.text.split('\n')) {
         out.push(stamp + part);

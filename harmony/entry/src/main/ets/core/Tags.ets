@@ -10,6 +10,8 @@ export class Tags {
   track: string = '';
   year: string = '';
   albumArtist: string = '';
+  /** A CUE sheet stored inside the audio file (common in FLAC album rips). */
+  cueSheet: string = '';
 }
 
 const LIMIT = 4 * 1024 * 1024;
@@ -72,6 +74,8 @@ function put(tags: Tags, key: string, value: string): void {
     tags.track = text;
   } else if (key === 'YEAR' && tags.year.length === 0) {
     tags.year = text;
+  } else if (key === 'CUESHEET' && tags.cueSheet.length === 0) {
+    tags.cueSheet = text;
   } else if (key === 'ALBUMARTIST' && tags.albumArtist.length === 0) {
     tags.albumArtist = text;
   }
@@ -195,6 +199,8 @@ function vorbis(data: Uint8Array, tags: Tags): void {
       put(tags, 'TRACK', value);
     } else if (key === 'DATE' || key === 'YEAR') {
       put(tags, 'YEAR', value);
+    } else if (key === 'CUESHEET') {
+      put(tags, 'CUESHEET', value);
     } else if (key === 'ALBUMARTIST' || key === 'ALBUM ARTIST') {
       put(tags, 'ALBUMARTIST', value);
     }

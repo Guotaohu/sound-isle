@@ -3,6 +3,7 @@ import { App } from '../App';
 import { decodeText } from '../core/CueSheet';
 import { Lyrics } from '../core/Lyrics';
 import { readTags } from '../core/Tags';
+import { Codecs } from './Codecs';
 import { MusicServices } from '../net/MusicServices';
 import { Prefs } from '../Prefs';
 import { Files } from './Files';
@@ -27,7 +28,7 @@ export class LyricsStore {
   }
 
   /** What is on hand without the network. */
-  static local(track: Track): Lyrics | null {
+  static async local(track: Track): Promise<Lyrics | null> {
     try {
       const text = Files.readText(LyricsStore.path(track.id, '.json'));
       if (text.length > 0) {
@@ -47,7 +48,14 @@ export class LyricsStore {
         return lyrics;
       }
     }
-    return track.isCuePart ? null : LyricsStore.embedded(track);
+    if (track.isCuePart) {
+      return null;
+    }
+    const tags = (await Codecs.probe(track.data.path))?.tags;
+    // MP3 files name the language too: "lyrics-chi".
+    const key = tags ? Object.keys(tags).find((k: string) => /^(unsynced|synced)?lyrics|^uslt/.test(k)) : undefined;
+    const inside = tags && key ? Lyrics.parse(tags[key], '音乐文件内嵌') : null;
+    return inside ?? LyricsStore.embedded(track);
   }
 
   private static embedded(track: Track): Lyrics | null {
@@ -92,9 +100,27 @@ export class LyricsStore {
     }
   }
 
+  /** How much later (or, below zero, earlier) this song's lyrics are shown, in seconds. */
+  static offset(id: string): number {
+    return Number(Files.readText(LyricsStore.path(id, '.offset')) || 0) || 0;
+  }
+
+  static setOffset(id: string, value: number): void {
+    try {
+      if (value === 0) {
+        Files.remove(LyricsStore.path(id, '.offset'));
+      } else {
+        Files.writeText(LyricsStore.path(id, '.offset'), '' + value);
+      }
+    } catch (_) {
+      // Holds until the app closes.
+    }
+  }
+
   /** Forget lyrics kept for this song (so the .lrc or a new search is used again). */
   static forget(id: string): void {
     Files.remove(LyricsStore.path(id, '.json'));
     Files.remove(LyricsStore.path(id, '.none'));
+    LyricsStore.setOffset(id, 0);
   }
 }

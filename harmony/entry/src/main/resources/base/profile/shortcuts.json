@@ -1,0 +1,49 @@
+{
+  "shortcuts": [
+    {
+      "shortcutId": "id_shuffle",
+      "label": "$string:shortcut_shuffle",
+      "icon": "$media:shortcut_shuffle",
+      "wants": [
+        {
+          "bundleName": "com.guotaohu.soundisle",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "shortcut": "shuffle"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "id_favorites",
+      "label": "$string:shortcut_favorites",
+      "icon": "$media:shortcut_favorites",
+      "wants": [
+        {
+          "bundleName": "com.guotaohu.soundisle",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "shortcut": "favorites"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "id_search",
+      "label": "$string:shortcut_search",
+      "icon": "$media:shortcut_search",
+      "wants": [
+        {
+          "bundleName": "com.guotaohu.soundisle",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "shortcut": "search"
+          }
+        }
+      ]
+    }
+  ]
+}

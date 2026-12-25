@@ -7,11 +7,13 @@ import { media } from '@kit.MediaKit';
 import { App } from '../App';
 import { Lyrics } from '../core/Lyrics';
 import { PlayOrder, RepeatMode } from '../core/PlayOrder';
+import { Codecs } from '../library/Codecs';
 import { Files } from '../library/Files';
 import { Library } from '../library/Library';
 import { LyricsStore } from '../library/LyricsStore';
 import { Track } from '../library/Models';
 import { Prefs } from '../Prefs';
+import { Card } from './Card';
 
 export enum LyricsStatus {
   IDLE,
@@ -60,15 +62,26 @@ class PlaybackModel {
   @Trace upNext: number[] = [];
   @Trace lyrics: Lyrics | null = null;
   @Trace lyricsStatus: LyricsStatus = LyricsStatus.IDLE;
+  /** How much later this song's lyrics are shown, in seconds. */
+  @Trace lyricOffset: number = 0;
+  /** The line being sung, for the desktop card and the cover flow. */
+  @Trace line: string = '';
+  /** A format that is decoded first is being prepared. */
+  @Trace preparing: boolean = false;
   @Trace problem: string = '';
+  /** A short confirmation, like 已添加到播放队列. */
+  @Trace notice: string = '';
 
   private order: PlayOrder = new PlayOrder();
   private player: media.AVPlayer | null = null;
   private session: avSession.AVSession | null = null;
   private agent: WantAgent | null = null;
   private file: fs.File | null = null;
-  /** The song the player has open; "" when nothing is loaded. */
+  /** What the player has open (see [source]); "" when nothing is loaded. */
   private openedPath: string = '';
+  /** Songs the system's player refused, which are decoded from then on. */
+  private refused: Set<string> = new Set();
+  private decoded: string = '';
   private request: Request | null = null;
   private pumping: boolean = false;
   private waiter: Waiter | null = null;
@@ -92,14 +105,32 @@ class PlaybackModel {
     if (track === null) {
       return 0;
     }
-    return track.duration || Math.max(0, (this.player?.duration ?? 0) - track.start);
+    return track.duration || Math.max(0, (this.player?.duration ?? 0) - this.base(track));
   }
 
   get hasNext(): boolean {
     return this.upNext.length > 0 || (this.repeat === RepeatMode.ALL && this.queue.length > 0);
   }
 
+  /** Decoded songs get a file of their own, which starts at the song; others are played from their place in the file. */
+  private decodes(track: Track): boolean {
+    return track.needsDecoding || this.refused.has(track.data.path);
+  }
+
+  private source(track: Track): string {
+    return this.decodes(track) ? 'decoded:' + track.id : track.data.path;
+  }
+
+  private base(track: Track): number {
+    return this.decodes(track) ? 0 : track.start;
+  }
+
+  private end(track: Track): number {
+    return this.decodes(track) ? 0 : track.data.end;
+  }
+
   init(): void {
+    Files.clearTemporary(App.context.cacheDir);
     this.restore();
     this.openSession();
     setInterval(() => this.tick(), 200);
@@ -157,7 +188,7 @@ class PlaybackModel {
       return;
     }
     const state = this.player?.state;
-    if (this.openedPath === track.data.path && (state === 'prepared' || state === 'paused' || state === 'completed')) {
+    if (this.openedPath === this.source(track) && (state === 'prepared' || state === 'paused' || state === 'completed')) {
       this.start();
     } else {
       this.open(track, this.position);
@@ -188,12 +219,12 @@ class PlaybackModel {
     }
     const target = Math.max(0, Math.min(position, this.duration > 500 ? this.duration - 500 : position));
     this.position = target;
-    if (this.pumping || this.openedPath !== track.data.path) {
+    if (this.pumping || this.openedPath !== this.source(track)) {
       // Still opening, or not opened since the app started: start from there.
       this.open(track, target);
       return;
     }
-    this.seekFile(track.start + target);
+    this.seekFile(this.base(track) + target);
     this.report();
   }
 
@@ -204,37 +235,74 @@ class PlaybackModel {
     }
   }
 
-  playNext(track: Track): void {
-    this.insert(track, false);
+  playNext(tracks: Track[]): void {
+    this.insert(tracks, false);
   }
 
-  addToQueue(track: Track): void {
-    this.insert(track, true);
+  addToQueue(tracks: Track[]): void {
+    this.insert(tracks, true);
   }
 
-  private insert(track: Track, last: boolean): void {
+  private insert(tracks: Track[], last: boolean): void {
     if (this.queue.length === 0) {
-      this.play([track]);
+      this.play(tracks);
       return;
     }
-    const at = last ? this.queue.length : this.index + 1;
-    this.order.insert(at, this.index, last);
+    const songs = tracks.filter((t: Track) => t.id !== this.current?.id);
+    if (songs.length === 0) {
+      return;
+    }
+    // A song waits in the queue only once: asking again moves it.
+    const wanted = new Set(songs.map((t: Track) => t.id));
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      if (i !== this.index && wanted.has(this.queue[i].id)) {
+        this.drop(i);
+      }
+    }
     const list = this.queue.slice();
-    list.splice(at, 0, track);
+    songs.forEach((t: Track, n: number) => {
+      const at = last ? list.length : this.index + 1;
+      const song = last ? t : songs[songs.length - 1 - n];
+      this.order.insert(at, this.index, last);
+      list.splice(at, 0, song);
+    });
     this.queue = list;
     this.refreshNext();
     this.save();
+    const many = songs.length > 1;
+    this.notice = last ? (many ? '已添加 ' + songs.length + ' 首歌曲到播放队列' : '已添加到播放队列') :
+      (many ? songs.length + ' 首歌曲将接着播放' : '将在下一首播放');
+  }
+
+  /** Drag to reorder; places are counted from the next song. */
+  moveUpcoming(from: number, to: number): void {
+    this.order.move(this.index, from, to);
+    this.refreshNext();
+  }
+
+  clearUpcoming(): void {
+    if (this.current !== null) {
+      this.queue = [this.current];
+      this.index = 0;
+      this.order.build(1, 0, false);
+      this.refreshNext();
+      this.save();
+    }
+  }
+
+  private drop(index: number): void {
+    this.order.remove(index);
+    this.queue = this.queue.filter((_: Track, i: number) => i !== index);
+    if (index < this.index) {
+      this.index -= 1;
+    }
   }
 
   remove(index: number): void {
     if (index === this.index || index < 0 || index >= this.queue.length) {
       return;
     }
-    this.order.remove(index);
-    this.queue = this.queue.filter((_: Track, i: number) => i !== index);
-    if (index < this.index) {
-      this.index -= 1;
-    }
+    this.drop(index);
     this.refreshNext();
     this.save();
   }
@@ -257,10 +325,10 @@ class PlaybackModel {
     if (track === null) {
       return 0;
     }
-    if (this.pumping || this.openedPath !== track.data.path) {
+    if (this.pumping || this.openedPath !== this.source(track)) {
       return this.position;
     }
-    const place = Math.max(0, this.fileTime() - track.start);
+    const place = Math.max(0, this.fileTime() - this.base(track));
     return this.duration > 0 ? Math.min(place, this.duration) : place;
   }
 
@@ -298,7 +366,7 @@ class PlaybackModel {
     }
     if (this.repeat === RepeatMode.ONE) {
       this.position = 0;
-      this.seekFile(track.start);
+      this.seekFile(this.base(track));
       this.start();
       return;
     }
@@ -309,12 +377,12 @@ class PlaybackModel {
       this.player?.pause().catch(() => {
       });
       this.position = 0;
-      this.seekFile(track.start);
+      this.seekFile(this.base(track));
       this.save();
       return;
     }
     const following = this.queue[target];
-    if (track.data.end > 0 && following.data.path === track.data.path && following.data.start === track.data.end) {
+    if (this.end(track) > 0 && this.source(following) === track.data.path && following.data.start === track.data.end) {
       // The next song of the same CUE album is already running: no gap.
       this.index = target;
       this.position = 0;
@@ -338,15 +406,39 @@ class PlaybackModel {
       this.seekTarget = -1;
     }
     if (!this.pumping && this.isPlaying) {
-      if (track.data.end > 0 && this.openedPath === track.data.path && this.seekTarget < 0 && this.fileTime() >= track.data.end) {
+      if (this.end(track) > 0 && this.openedPath === this.source(track) && this.seekTarget < 0 && this.fileTime() >= this.end(track)) {
         this.ended();
         return;
       }
       this.position = this.positionNow();
+      this.sing();
       this.ticks += 1;
       if (this.ticks % 25 === 0) {
         this.save();
       }
+    }
+  }
+
+  /** Index of the line at the exact place, with this song's own timing. */
+  activeLine(): number {
+    return this.lyrics?.index(this.positionNow() / 1000 - this.lyricOffset) ?? -1;
+  }
+
+  private sing(): void {
+    const line = this.lyrics?.synced ? (this.lyrics.lines[this.activeLine()]?.text ?? '').split('\n')[0] : '';
+    if (line !== this.line && (line.length > 0 || this.lyrics === null)) {
+      this.line = line;
+      this.updateCard();
+    }
+  }
+
+  private updateCard(): void {
+    const track = this.current;
+    if (track !== null) {
+      Card.show({
+        title: track.title, artist: track.artist, art: track.art, playing: this.isPlaying,
+        favorite: Library.favorites.has(track.id), line: this.line
+      });
     }
   }
 
@@ -371,7 +463,13 @@ class PlaybackModel {
       try {
         await this.load(r);
       } catch (_) {
-        failed = true;
+        if (!this.decodes(r.track) && Files.exists(r.track.data.path)) {
+          // The system can't play it (ALAC in some files, damaged headers…): decode it like the Mac app does.
+          this.refused.add(r.track.data.path);
+          this.request = this.request ?? r;
+        } else {
+          failed = true;
+        }
       }
     }
     this.pumping = false;
@@ -398,22 +496,47 @@ class PlaybackModel {
       await player.reset();
     }
     Files.close(this.file);
-    this.file = fs.openSync(r.track.data.path, fs.OpenMode.READ_ONLY);
+    this.file = null;
+    this.file = fs.openSync(this.decodes(r.track) ? await this.decode(r.track) : r.track.data.path, fs.OpenMode.READ_ONLY);
+    if (this.request !== null) {
+      return;
+    }
     const initialized = this.reach('initialized');
     player.fdSrc = { fd: this.file.fd, offset: 0, length: fs.statSync(this.file.fd).size };
     await initialized;
     player.audioRendererInfo = { usage: audio.StreamUsage.STREAM_USAGE_MUSIC, rendererFlags: 0 };
     await player.prepare();
-    this.openedPath = r.track.data.path;
+    this.openedPath = this.source(r.track);
     this.lastTime = 0;
     this.lastAt = Date.now();
-    if (r.track.start + r.position > 0) {
-      this.seekFile(r.track.start + r.position);
+    if (this.base(r.track) + r.position > 0) {
+      this.seekFile(this.base(r.track) + r.position);
     }
     if (this.isPlaying && this.request === null) {
       await player.play();
       this.keepRunning();
     }
+  }
+
+  /** The song as a file the system can play. Only the latest one is kept. */
+  private async decode(track: Track): Promise<string> {
+    const target = App.context.cacheDir + '/playing-' + track.id + '.wav';
+    if (target === this.decoded && Files.exists(target)) {
+      return target;
+    }
+    Files.remove(this.decoded);
+    this.decoded = target;
+    this.preparing = true;
+    try {
+      await Codecs.convert(track.data.path, target, track.start, track.data.end, [], '');
+    } catch (error) {
+      Files.remove(target);
+      this.decoded = '';
+      throw error as Error;
+    } finally {
+      this.preparing = false;
+    }
+    return target;
   }
 
   /** Resolves when the player gets to a state, and fails when it reports an error or takes too long. */
@@ -522,7 +645,9 @@ class PlaybackModel {
   }
 
   private failed(): void {
-    this.problem = '这首歌无法播放（' + (this.current?.data.format ?? '未知格式') + '）' + (this.hasNext ? '，已跳过。' : '。');
+    const gone = this.current !== null && !Files.exists(this.current.data.path);
+    this.problem = (gone ? '找不到音乐文件' : '这首歌无法播放（' + (this.current?.data.format ?? '未知格式') + '）') +
+      (this.hasNext ? '，已跳过。' : '。');
     this.failures += 1;
     const target = this.order.next(this.index, this.repeat === RepeatMode.ALL);
     if (this.isPlaying && target >= 0 && target !== this.index && this.failures < Math.min(this.queue.length, 20)) {
@@ -593,6 +718,10 @@ class PlaybackModel {
     const data: avSession.AVMetadata = {
       assetId: track.id, title: track.title, artist: track.artist, album: track.album, duration: this.duration
     };
+    if (this.lyrics !== null && this.lyrics.synced) {
+      // 播控中心 and the lock screen scroll these by themselves.
+      data.lyric = this.lyrics.toLrc(this.lyricOffset);
+    }
     try {
       if (track.art.length > 0) {
         data.mediaImage = await Files.loadPicture(track.art, 400);
@@ -609,6 +738,7 @@ class PlaybackModel {
   }
 
   report(): void {
+    this.updateCard();
     const track = this.current;
     if (this.session === null || track === null) {
       return;
@@ -629,11 +759,16 @@ class PlaybackModel {
     const turn = ++this.lyricsTurn;
     const track = this.current;
     this.lyrics = null;
+    this.line = '';
     this.lyricsStatus = LyricsStatus.IDLE;
     if (track === null) {
       return;
     }
-    let found = LyricsStore.local(track);
+    this.lyricOffset = LyricsStore.offset(track.id);
+    let found = await LyricsStore.local(track);
+    if (turn !== this.lyricsTurn) {
+      return;
+    }
     if (found === null && Prefs.autoLyrics) {
       this.lyricsStatus = LyricsStatus.SEARCHING;
       found = await LyricsStore.online(track);
@@ -641,11 +776,29 @@ class PlaybackModel {
     if (turn === this.lyricsTurn) {
       this.lyrics = found;
       this.lyricsStatus = found !== null ? LyricsStatus.READY : LyricsStatus.MISSING;
+      if (found !== null) {
+        this.describe();
+      }
+      // The next song's lyrics are looked up ahead of time.
+      const next = this.queue[this.upNext[0] ?? -1];
+      if (next && Prefs.autoLyrics && await LyricsStore.local(next) === null) {
+        await LyricsStore.online(next);
+      }
+    }
+  }
+
+  /** 调整歌词时间: later (or, below zero, earlier) by this many seconds, up to a minute. */
+  adjustLyrics(delta: number): void {
+    if (this.current !== null) {
+      this.lyricOffset = delta === 0 ? 0 : Math.max(-60, Math.min(60, Math.round((this.lyricOffset + delta) * 10) / 10));
+      LyricsStore.setOffset(this.current.id, this.lyricOffset);
+      this.describe();
     }
   }
 
   /** Lyrics picked by hand: kept for this song from now on. */
   useLyrics(track: Track, value: Lyrics): void {
+    LyricsStore.forget(track.id);
     LyricsStore.keep(track.id, value);
     if (this.current?.id === track.id) {
       this.loadLyrics();

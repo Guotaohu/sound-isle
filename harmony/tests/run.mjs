@@ -20,7 +20,7 @@ globalThis.stubs = {
   util: { TextDecoder: { create: (e, o) => ({ decodeToString: (d) => new TextDecoder(e, o).decode(d) }) } },
   i18n: { Transliterator: { getInstance: (id) => ({ transform: (s) => [...s].map((c) => table[id]?.[c] ?? c).join('') }) } },
 };
-for (const name of ['Lyrics', 'CueSheet', 'TextKeys', 'Tags', 'PlayOrder']) {
+for (const name of ['Lyrics', 'CueSheet', 'TextKeys', 'Tags', 'TagText', 'PlayOrder']) {
   let text = ts.transpileModule(fs.readFileSync(`${root}/core/${name}.ets`, 'utf8'),
     { compilerOptions: { target: 'ES2021', module: 'ESNext' } }).outputText;
   text = text.replace(/import \{(.*?)\} from '@kit\..*?';/g, 'const {$1} = globalThis.stubs;').replace(/from '\.\/(\w+)'/g, "from './$1.mjs'");
@@ -30,6 +30,7 @@ const { Lyrics, clock } = await import(`${out}/Lyrics.mjs`);
 const { CueSheet, decodeText } = await import(`${out}/CueSheet.mjs`);
 const { TextKeys, SearchKey, SearchQuery } = await import(`${out}/TextKeys.mjs`);
 const { readTags } = await import(`${out}/Tags.mjs`);
+const { cleanTag, coverScore, exportName } = await import(`${out}/TagText.mjs`);
 const { PlayOrder } = await import(`${out}/PlayOrder.mjs`);
 
 // Lyrics
@@ -109,6 +110,21 @@ order.insert(8, 7, false);
 assert.equal(order.next(7, false), 8);
 order.insert(21, 7, true);
 assert.equal(order.upNext(7).at(-1), 21);
+
+order.build(5, 1, false);
+order.move(1, 2, 0);
+assert.deepEqual(order.upNext(1), [4, 2, 3]);
+
+// Garbled tags: GBK read as Latin-1 comes back; real accents and question marks stay.
+const garbled = Buffer.from(execFileSync('iconv', ['-f', 'utf-8', '-t', 'gbk'], { input: '原来你什么都不想要' })).toString('latin1');
+assert.equal(cleanTag(garbled), '原来你什么都不想要');
+for (const fine of ['Beyoncé', 'Sigur Rós – Ágætis byrjun', 'Why?', '周杰伦', 'Motörhead', 'Café Déjà Vu']) assert.equal(cleanTag(fine), fine);
+assert.deepEqual(['????????', '  ', '\uFFFD\uFFFD'].map((v) => cleanTag(v)), ['', '', '']);
+assert.ok(coverScore('陈奕迅 封面', [], false) > 0 && coverScore('封底', [], true) === 0 && coverScore('CD', [], true) === 0);
+assert.ok(coverScore('cover', [], false) > coverScore('scan front', [], false) && coverScore('IMG_1', [], true) > 0 && coverScore('IMG_1', [], false) === 0);
+assert.equal(exportName(3, 'A/B: 歌?', 'flac'), '03 A B  歌.flac');
+const shifted = Lyrics.parse(new Lyrics(lyrics.lines, '', 't').toLrc(0.5), 't');
+assert.ok(Math.abs(shifted.lines[0].time - 1.8) < 0.011);
 
 fs.rmSync(out, { recursive: true });
 console.log('all core tests passed');

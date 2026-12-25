@@ -1,9 +1,11 @@
+import { AVCastPicker } from '@kit.AVSessionKit';
 import { RepeatMode } from '../core/PlayOrder';
 import { Library } from '../library/Library';
 import { Track } from '../library/Models';
 import { Playback } from '../playback/Playback';
 import { Prefs } from '../Prefs';
-import { Cover, Glyph } from './Components';
+import { Cover, Glyph, SongMenu } from './Components';
+import { tap } from '../Haptics';
 import { ProgressBar, Transport } from './Controls';
 import { CoverBackground, LyricsPane } from './LyricsViews';
 import { CoverLooks, Palette, Ui } from './Theme';
@@ -69,7 +71,9 @@ export struct MiniPlayer {
     .width('100%')
     .borderRadius(18)
     .clip(true)
-    .linearGradient({ angle: 90, colors: [[this.ground, 0], ['#FF242120', 1]] })
+    // The system's own blurred material, with a breath of the cover's colour.
+    .backgroundColor(this.ground.replace('#FF', '#66'))
+    .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK, adaptiveColor: AdaptiveColor.DEFAULT })
     .border({ width: 1, color: '#17FFFFFF' })
     .shadow({ radius: 24, color: '#99000000', offsetY: 6 })
     .onClick(() => {
@@ -95,16 +99,28 @@ enum Pane {
 struct QueueList {
   build() {
     Column() {
-      Text('接下来播放').fontSize(17).fontWeight(600).fontColor(Palette.text).padding({ top: 8, bottom: 8 })
+      Row() {
+        Text(Playback.upNext.length > 0 ? '接下来 · ' + Playback.upNext.length + ' 首' : '接下来').fontSize(17).fontWeight(600).fontColor(Palette.text)
+        Blank()
+        if (Playback.upNext.length > 0) {
+          Text('清空').fontSize(14).fontColor(Palette.secondary).padding(8).onClick(() => Playback.clearUpcoming())
+        }
+      }
+      .width('100%')
+      .height(40)
       if (Playback.upNext.length === 0) {
-        Text('队列里没有更多歌曲了').fontSize(14).fontColor(Palette.tertiary)
+        Text('这首播完就结束了。\n长按歌曲，可以选「下一首播放」或「添加到播放队列」。').fontSize(14).lineHeight(22).fontColor(Palette.tertiary)
       }
       List() {
-        ForEach(Playback.upNext.slice(0, 300), (i: number) => {
+        ForEach(Playback.upNext, (i: number) => {
           ListItem() {
             this.row(Playback.queue[i], i)
           }
         }, (i: number) => i + ':' + Playback.queue[i]?.id)
+          .onMove((from: number, to: number) => {
+            tap();
+            Playback.moveUpcoming(from, to);
+          })
       }
       .scrollBar(BarState.Off)
       .width('100%')
@@ -159,9 +175,8 @@ export struct NowPlaying {
 
   @Builder
   menu() {
-    Menu() {
-      MenuItem({ content: '前往专辑' }).onClick(() => Ui.open('album', Playback.current?.albumId))
-      MenuItem({ content: '前往歌手' }).onClick(() => Ui.open('artist', Playback.current?.artistId))
+    if (Playback.current !== null) {
+      SongMenu({ track: Playback.current })
     }
   }
 
@@ -285,6 +300,12 @@ export struct NowPlaying {
 
         Column({ space: 8 }) {
           ProgressBar()
+          if (Playback.preparing) {
+            Row({ space: 8 }) {
+              LoadingProgress().width(18).height(18).color(Palette.secondary)
+              Text('正在解码 ' + (Playback.current?.data.format ?? '')).fontSize(12).fontColor(Palette.secondary)
+            }
+          }
           Transport()
           Row() {
             Glyph({ icon: $r('app.media.ic_lyrics'), label: '歌词', iconSize: 22, tint: this.tint(this.pane === Pane.LYRICS), tapped: () => this.show(Pane.LYRICS) })
@@ -293,6 +314,13 @@ export struct NowPlaying {
               icon: Playback.repeat === RepeatMode.ONE ? $r('app.media.ic_repeat_one') : $r('app.media.ic_repeat'), label: '重复',
               iconSize: 22, tint: this.tint(Playback.repeat !== RepeatMode.OFF), tapped: () => Playback.cycleRepeat()
             })
+            // Speakers, headphones and other devices nearby: the system's own list.
+            Column() {
+              AVCastPicker({ normalColor: Palette.tertiary, activeColor: Palette.text })
+            }
+            .width(24)
+            .height(24)
+            .accessibilityText('选择播放设备')
             Glyph({ icon: $r('app.media.ic_fullscreen'), label: '沉浸歌词', iconSize: 22, tint: Palette.tertiary, tapped: () => {
               Ui.immersive = true;
             } })

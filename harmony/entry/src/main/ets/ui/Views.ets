@@ -1,11 +1,88 @@
+import { displaySync } from '@kit.ArkGraphics2D';
 import { AnimatorResult } from '@kit.ArkUI';
 import { clock } from '../core/Lyrics';
 import { Album, Track } from '../library/Models';
 import { Playback } from '../playback/Playback';
 import { Prefs } from '../Prefs';
-import { AlbumRow, Cover, EmptyNote, Pill } from './Components';
+import { tap } from '../Haptics';
+import { AlbumRow, Cover, EmptyNote, Glyph, Pill } from './Components';
 import { LIST_END } from './Lists';
 import { Palette, Ui } from './Theme';
+
+/**
+ * The album's disc, turning while the music plays. It has weight: it slows to a stop when the music pauses
+ * and speeds up again when it plays. The light on it stays still, like on a real CD.
+ */
+@ComponentV2
+export struct Disc {
+  @Param path: string = '';
+  @Param active: boolean = false;
+  @Local angle: number = 0;
+  private speed: number = 0;
+  private last: number = 0;
+  private frames: displaySync.DisplaySync | null = null;
+
+  @Computed
+  get turning(): boolean {
+    return this.active && Playback.isPlaying;
+  }
+
+  @Monitor('turning')
+  wake(): void {
+    if (this.frames === null) {
+      this.frames = displaySync.create();
+      this.frames.setExpectedFrameRateRange({ expected: 60, min: 30, max: 120 });
+      this.frames.on('frame', () => this.step());
+    }
+    this.last = Date.now();
+    this.frames.start();
+  }
+
+  aboutToAppear(): void {
+    if (this.turning) {
+      this.wake();
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.frames?.stop();
+    this.frames = null;
+  }
+
+  private step(): void {
+    const now = Date.now();
+    const passed = Math.min(0.1, (now - this.last) / 1000);
+    this.last = now;
+    const target = this.turning ? 1 : 0;
+    const settle = Prefs.discInertia ? (target === 1 ? 0.45 : 0.7) : 0.001;
+    this.speed += (target - this.speed) * (1 - Math.exp(-passed / settle));
+    this.angle = (this.angle + passed * 40 * this.speed) % 360;
+    if (target === 0 && this.speed < 0.01) {
+      this.speed = 0;
+      this.frames?.stop();
+    }
+  }
+
+  build() {
+    Stack() {
+      Cover({ path: this.path, round: true }).width('100%').rotate({ angle: this.angle })
+      Circle().width('100%').height('100%').fillOpacity(0)
+        .sweepGradient({
+          center: ['50%', '50%'],
+          colors: [['#00FFFFFF', 0], ['#3300FFFF', 0.12], ['#00FFFFFF', 0.25], ['#29FF80C0', 0.38], ['#00FFFFFF', 0.5],
+            ['#24FFFF66', 0.62], ['#00FFFFFF', 0.75], ['#2EFFFFFF', 0.88], ['#00FFFFFF', 1]]
+        })
+        .borderRadius('50%')
+      Circle().width('34%').height('34%').fill('#3DFFFFFF').stroke('#61FFFFFF').strokeWidth(1)
+      Circle().width('22%').height('22%').fillOpacity(0).stroke('#33FFFFFF').strokeWidth(1)
+      Circle().width('10%').height('10%').fill(Palette.ground)
+    }
+    .width('100%')
+    .aspectRatio(1)
+    .borderRadius('50%')
+    .shadow({ radius: 20, color: '#80000000', offsetY: 8 })
+  }
+}
 
 /** A cover with its back: the songs of the album, tap one to play from there. */
 @ComponentV2
@@ -95,8 +172,8 @@ class Placed {
 }
 
 /**
- * Albums as a row of covers turned toward the middle. Tap the middle cover to turn it over and see its songs;
- * 「抽一张」 slides to a random album and lifts it out of the row.
+ * Albums as a row of covers turned toward the middle, as in the Mac app. Tapping the middle cover plays the album:
+ * its disc slides out from behind the cover and turns. 「抽一张」 spins to a random album and plays it.
  */
 @ComponentV2
 export struct CoverFlow {
@@ -104,13 +181,46 @@ export struct CoverFlow {
   /** The album in the middle; between two albums while moving. */
   @Local place: number = 0;
   @Local flipped: string = '';
-  @Local lifted: string = '';
   @Local side: number = 240;
   private from: number = 0;
   private slide: AnimatorResult | undefined = undefined;
 
+  aboutToAppear(): void {
+    // Starts at the album that is playing.
+    this.place = Math.max(0, this.albums.findIndex((a: Album) => a.id === Playback.current?.albumId));
+  }
+
   aboutToDisappear(): void {
     this.slide?.cancel();
+  }
+
+  @Monitor('middle')
+  passed(): void {
+    tap();
+  }
+
+  @Computed
+  get playingHere(): string {
+    return Playback.current?.albumId ?? '';
+  }
+
+  private playMiddle(): void {
+    const album = this.albums[this.middle];
+    if (album.id === this.playingHere) {
+      Playback.toggle();
+    } else {
+      Playback.play(album.tracks);
+    }
+  }
+
+  private flip(): void {
+    const id = this.albums[this.middle].id;
+    this.flipped = this.flipped === id ? '' : id;
+  }
+
+  /** How far the disc looks out from behind its cover. */
+  private out(item: Placed): number {
+    return item.index === this.middle && item.album.id === this.playingHere && this.flipped.length === 0 ? 1 : 0;
   }
 
   @Computed
@@ -151,27 +261,22 @@ export struct CoverFlow {
     while (target === this.middle) {
       target = Math.floor(Math.random() * this.albums.length);
     }
-    const id = this.albums[target].id;
     this.flipped = '';
-    this.glide(target, 1100, () => {
-      this.lifted = id;
-      setTimeout(() => {
-        this.lifted = '';
-        if (Prefs.coverFlowFlip) {
-          this.flipped = id;
-        }
-      }, 600);
+    this.glide(target, Math.min(2600, 1100 + Math.abs(target - this.middle) * 40), () => {
+      if (this.albums[target].id !== this.playingHere || !Playback.isPlaying) {
+        Playback.play(this.albums[target].tracks);
+      }
     });
   }
 
-  private tap(item: Placed): void {
+  private touch(item: Placed): void {
     if (item.index !== this.middle) {
       this.flipped = '';
       this.glide(item.index, 320);
-    } else if (Prefs.coverFlowFlip) {
-      this.flipped = this.flipped === item.album.id ? '' : item.album.id;
+    } else if (this.flipped.length > 0) {
+      this.flipped = '';
     } else {
-      Ui.open('album', item.album.id);
+      this.playMiddle();
     }
   }
 
@@ -192,18 +297,29 @@ export struct CoverFlow {
       Column() {
         Stack() {
           ForEach(this.near, (item: Placed) => {
-            Column() {
-              FlipCard({ album: item.album, flipped: this.flipped === item.album.id })
+            Stack() {
+              if (item.index === this.middle) {
+                Column() {
+                  Disc({ path: item.album.art, active: item.album.id === this.playingHere })
+                }
+                .width('94%')
+                .translate({ x: this.out(item) * this.side * 0.42 })
+                .opacity(this.out(item))
+                .animation({ duration: 520, curve: Curve.EaseOut })
+              }
+              Column() {
+                FlipCard({ album: item.album, flipped: this.flipped === item.album.id })
+              }
+              .translate({ x: -this.out(item) * this.side * 0.2 })
+              .animation({ duration: 520, curve: Curve.EaseOut })
             }
             .width(this.side)
             .rotate({ y: 1, angle: -50 * this.lean(item.index), perspective: 900 })
             .scale({ x: 1 - 0.16 * Math.abs(this.lean(item.index)), y: 1 - 0.16 * Math.abs(this.lean(item.index)) })
             .translate({ x: (item.index - this.place) * this.side * 0.42 + this.lean(item.index) * this.side * 0.24 })
-            .offset({ y: this.lifted === item.album.id ? -26 : 0 })
-            .animation({ duration: 360, curve: Curve.EaseOut })
             .opacity(Math.max(0, 1 - 0.28 * Math.abs(item.index - this.place)))
             .zIndex(100 - Math.round(Math.abs(item.index - this.place) * 10))
-            .onClick(() => this.tap(item))
+            .onClick(() => this.touch(item))
             .gesture(LongPressGesture().onAction(() => Ui.open('album', item.album.id)))
           }, (item: Placed) => item.album.id + item.album.art)
         }
@@ -239,16 +355,34 @@ export struct CoverFlow {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .margin({ top: 2, bottom: 18 })
         Row({ space: 12 }) {
-          Pill({ text: '播放', icon: $r('app.media.ic_play'), prominent: true, tapped: () => Playback.play(this.albums[this.middle].tracks) })
-          Pill({ text: '抽一张', icon: $r('app.media.ic_dice'), tapped: () => this.draw() })
+          Glyph({ icon: $r('app.media.ic_dice'), label: '抽一张唱片', iconSize: 22, tint: Palette.secondary, tapped: () => this.draw() })
+          Pill({
+            text: this.albums[this.middle].id === this.playingHere && Playback.isPlaying ? '暂停' : '播放',
+            icon: this.albums[this.middle].id === this.playingHere && Playback.isPlaying ? $r('app.media.ic_pause') : $r('app.media.ic_play'),
+            prominent: true, tapped: () => this.playMiddle()
+          })
+          Pill({ text: '查看专辑', tapped: () => Ui.open('album', this.albums[this.middle].id) })
+          Glyph({ icon: $r('app.media.ic_flip'), label: this.flipped.length > 0 ? '翻回正面' : '翻到背面', iconSize: 22, tint: Palette.secondary, tapped: () => this.flip() })
         }
+        // The line being sung, when the song is from this album.
+        Text(this.albums[this.middle].id === this.playingHere ? Playback.line : '')
+          .fontSize(16)
+          .fontWeight(600)
+          .fontColor('#EBF2F0ED')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .height(24)
+          .margin({ top: 18 })
+          .onClick(() => {
+            Ui.immersive = true;
+          })
       }
       .width('100%')
       .height('100%')
       .justifyContent(FlexAlign.Center)
       .padding({ left: 0, right: 0, bottom: 90 })
       .onAreaChange((_: Area, now: Area) => {
-        this.side = Math.min(Number(now.width) * 0.64, 320);
+        this.side = Math.min(Number(now.width) * 0.56, Number(now.height) * 0.42, 340);
       })
     }
   }

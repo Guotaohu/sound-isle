@@ -1,0 +1,24 @@
+{
+  "forms": [
+    {
+      "name": "music",
+      "displayName": "$string:card_name",
+      "description": "$string:card_desc",
+      "src": "./ets/card/pages/MusicCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "colorMode": "dark",
+      "isDynamic": true,
+      "isDefault": true,
+      "updateEnabled": false,
+      "defaultDimension": "2*4",
+      "supportDimensions": [
+        "2*2",
+        "2*4"
+      ]
+    }
+  ]
+}

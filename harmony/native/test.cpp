@@ -1,0 +1,20 @@
+// The same functions as on the phone, from a command line, for tests/codecs.mjs.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+#include "codecs.h"
+
+int main(int argc, char **argv) {
+    try {
+        if (argc == 3 && !strcmp(argv[1], "probe")) { puts(isle::probe(argv[2]).c_str()); return 0; }
+        if (argc == 4 && !strcmp(argv[1], "cover")) return isle::cover(argv[2], argv[3]) ? 0 : 2;
+        if (argc >= 7 && !strcmp(argv[1], "convert")) {
+            isle::Tags tags;
+            for (int i = 7; i + 1 < argc; i += 2) tags.emplace_back(argv[i], argv[i + 1]);
+            isle::convert(argv[2], argv[3], atof(argv[4]), atof(argv[5]), tags, argv[6]);
+            return 0;
+        }
+    } catch (const std::exception &e) { fprintf(stderr, "%s\n", e.what()); }
+    return 1;
+}

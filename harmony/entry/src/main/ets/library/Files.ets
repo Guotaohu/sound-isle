@@ -26,6 +26,25 @@ export class Files {
     }
   }
 
+  /** Empties a folder for temporary files: decoded and exported songs from last time. */
+  static clearTemporary(folder: string): void {
+    try {
+      for (const name of fs.listFileSync(folder)) {
+        if (name.startsWith('playing-')) {
+          fs.unlinkSync(folder + '/' + name);
+        } else if (name === 'songs') {
+          fs.rmdirSync(folder + '/' + name);
+        }
+      }
+    } catch (_) {
+      // The system clears it when space runs low.
+    }
+  }
+
+  static rename(from: string, to: string): void {
+    fs.renameSync(from, to);
+  }
+
   /** The bytes of a small file; empty when it can't be read or is bigger than the limit. */
   static bytes(path: string, limit: number): Uint8Array {
     let file: fs.File | null = null;

@@ -65,6 +65,13 @@ export class PlayOrder {
     }
   }
 
+  /** Moves a song within the ones still to come; places are counted from the next song. */
+  move(current: number, from: number, to: number): void {
+    const first = this.order.indexOf(current) + 1;
+    const moved = this.order.splice(first + from, 1);
+    this.order.splice(first + to, 0, ...moved);
+  }
+
   remove(index: number): void {
     this.order = this.order.filter((i: number) => i !== index).map((i: number) => i > index ? i - 1 : i);
   }

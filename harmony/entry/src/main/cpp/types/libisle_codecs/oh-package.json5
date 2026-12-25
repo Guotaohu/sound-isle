@@ -1,0 +1,7 @@
+{
+  "name": "libisle_codecs.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "声屿的音频解码组件",
+  "author": "Guotaohu"
+}

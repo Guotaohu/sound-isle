@@ -150,6 +150,9 @@ export struct SettingsPage {
               ActionRow({ title: Library.importing ? '正在导入…' : '从手机里选择音乐导入', tapped: () => {
                 Library.importFiles();
               } })
+              if (Library.hidden.size > 0) {
+                ActionRow({ title: '找回移出的 ' + Library.hidden.size + ' 首歌曲', tapped: () => Library.showHidden() })
+              }
               NoteRow({ text: this.about() + '\n导入会复制一份到音乐文件夹，原来的文件不会移动或修改。' })
             }
           }
@@ -187,9 +190,13 @@ export struct SettingsPage {
                 Prefs.pauseDim = v;
                 Prefs.put('pauseDim', v);
               } })
-              SwitchRow({ title: '封面流点按翻到背面', note: '关掉后点按封面直接打开专辑', on: Prefs.coverFlowFlip, changed: (v: boolean) => {
-                Prefs.coverFlowFlip = v;
-                Prefs.put('coverFlowFlip', v);
+              SwitchRow({ title: '唱片转动有惯性', note: '封面流里的唱片，暂停时慢慢停下，播放时慢慢转起来', on: Prefs.discInertia, changed: (v: boolean) => {
+                Prefs.discInertia = v;
+                Prefs.put('discInertia', v);
+              } })
+              SwitchRow({ title: '轻微振动', note: '翻动封面流、调整播放队列时', on: Prefs.haptics, changed: (v: boolean) => {
+                Prefs.haptics = v;
+                Prefs.put('haptics', v);
               } })
             }
           }
@@ -234,7 +241,7 @@ export struct SettingsPage {
           }
           Group({ title: '关于' }) {
             Column() {
-              NoteRow({ text: '声屿 Sound Isle 鸿蒙版 ' + App.version + '\n作者：Guotaohu' })
+              NoteRow({ text: '声屿 Sound Isle 鸿蒙版 ' + App.version + '\n作者：Guotaohu\n音频解码使用 FFmpeg（LGPL 2.1+）' })
             }
           }
         }

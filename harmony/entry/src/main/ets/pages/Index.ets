@@ -7,6 +7,7 @@ import { AlbumGrid, AlbumPage, ArtistList, ArtistPage, SearchPage, SongList } fr
 import { ImmersiveLyrics } from '../ui/LyricsViews';
 import { MiniPlayer, NowPlaying } from '../ui/NowPlaying';
 import { SettingsPage } from '../ui/Settings';
+import { SongInfo } from '../ui/Sheets';
 import { CoverLooks, Palette, Ui } from '../ui/Theme';
 import { CoverFlow, Timeline } from '../ui/Views';
 
@@ -145,6 +146,7 @@ struct Home {
 struct Index {
   @Local ground: string = Palette.ground;
   @Local message: string = '';
+  @Local infoOpen: boolean = false;
   private timer: number = -1;
 
   @Computed
@@ -163,7 +165,24 @@ struct Index {
 
   @Computed
   get notice(): string {
-    return Playback.problem || Library.notice;
+    return Playback.problem || Playback.notice || Library.notice;
+  }
+
+  @Computed
+  get inspected(): Track | null {
+    return Ui.inspected;
+  }
+
+  @Monitor('inspected')
+  showInfo(): void {
+    this.infoOpen = this.inspected !== null;
+  }
+
+  @Builder
+  info() {
+    if (this.inspected !== null) {
+      SongInfo({ track: this.inspected })
+    }
   }
 
   /** A short note at the top, which goes away by itself. */
@@ -177,6 +196,7 @@ struct Index {
     this.timer = setTimeout(() => {
       this.message = '';
       Playback.problem = '';
+      Playback.notice = '';
       Library.notice = '';
     }, 3500);
   }
@@ -258,6 +278,11 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .bindSheet($$this.infoOpen, this.info(), {
+      height: '72%', title: { title: '歌曲信息' }, backgroundColor: Palette.sheet, dragBar: true, onDisappear: () => {
+        Ui.inspected = null;
+      }
+    })
     .linearGradient({ direction: GradientDirection.Bottom, colors: [[this.ground, 0], [Palette.ground, 0.5], [Palette.ground, 1]] })
   }
 }

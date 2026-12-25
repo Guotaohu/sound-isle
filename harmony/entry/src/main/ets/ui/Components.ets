@@ -2,6 +2,7 @@ import { fileUri } from '@kit.CoreFileKit';
 import { clock } from '../core/Lyrics';
 import { Library } from '../library/Library';
 import { Album, Track } from '../library/Models';
+import { shareSong } from '../library/Share';
 import { Playback } from '../playback/Playback';
 import { Palette, Ui } from './Theme';
 
@@ -159,6 +160,15 @@ export struct SectionTitle {
 export struct AlbumTile {
   @Require @Param album: Album;
 
+  @Builder
+  menu() {
+    Menu() {
+      MenuItem({ content: '播放专辑' }).onClick(() => Playback.play(this.album.tracks))
+      MenuItem({ content: '下一首播放' }).onClick(() => Playback.playNext(this.album.tracks))
+      MenuItem({ content: '添加到播放队列' }).onClick(() => Playback.addToQueue(this.album.tracks))
+    }
+  }
+
   build() {
     Column() {
       Cover({ path: this.album.art })
@@ -177,6 +187,7 @@ export struct AlbumTile {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+    .bindContextMenu(this.menu(), ResponseType.LongPress)
     .onClick(() => Ui.open('album', this.album.id))
   }
 }
@@ -206,6 +217,34 @@ export struct AlbumRow {
   }
 }
 
+/** What can be done with one song, the same everywhere. */
+@ComponentV2
+export struct SongMenu {
+  @Require @Param track: Track;
+
+  build() {
+    Menu() {
+      MenuItem({ content: '下一首播放' }).onClick(() => Playback.playNext([this.track]))
+      MenuItem({ content: '添加到播放队列' }).onClick(() => Playback.addToQueue([this.track]))
+      MenuItem({ content: Library.favorites.has(this.track.id) ? '取消收藏' : '收藏' })
+        .onClick(() => {
+          Library.toggleFavorite(this.track.id);
+          Playback.report();
+        })
+      MenuItem({ content: '前往专辑' }).onClick(() => Ui.open('album', this.track.albumId))
+      MenuItem({ content: '前往歌手' }).onClick(() => Ui.open('artist', this.track.artistId))
+      MenuItem({ content: '分享' })
+        .onClick(() => {
+          shareSong(this.track);
+        })
+      MenuItem({ content: '歌曲信息' })
+        .onClick(() => {
+          Ui.inspected = this.track;
+        })
+    }
+  }
+}
+
 /** A song in a list. Tap plays; long-press opens the song's menu. */
 @ComponentV2
 export struct TrackRow {
@@ -223,17 +262,7 @@ export struct TrackRow {
 
   @Builder
   menu() {
-    Menu() {
-      MenuItem({ content: '下一首播放' }).onClick(() => Playback.playNext(this.track))
-      MenuItem({ content: '加入播放队列' }).onClick(() => Playback.addToQueue(this.track))
-      MenuItem({ content: Library.favorites.has(this.track.id) ? '取消收藏' : '收藏' })
-        .onClick(() => {
-          Library.toggleFavorite(this.track.id);
-          Playback.report();
-        })
-      MenuItem({ content: '前往专辑' }).onClick(() => Ui.open('album', this.track.albumId))
-      MenuItem({ content: '前往歌手' }).onClick(() => Ui.open('artist', this.track.artistId))
-    }
+    SongMenu({ track: this.track })
   }
 
   build() {

@@ -1,13 +1,17 @@
+import { picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { window } from '@kit.ArkUI';
 import { App } from '../App';
-import { clock, LyricLine } from '../core/Lyrics';
+import { decodeText } from '../core/CueSheet';
+import { clock, LyricLine, Lyrics } from '../core/Lyrics';
+import { Files } from '../library/Files';
 import { UNKNOWN_ARTIST } from '../core/TextKeys';
 import { LyricCandidate, MusicServices } from '../net/MusicServices';
 import { LyricsStatus, Playback } from '../playback/Playback';
 import { Prefs } from '../Prefs';
 import { Cover, Glyph, Pill } from './Components';
 import { ProgressBar, Transport } from './Controls';
+import { TimingButtons } from './Sheets';
 import { CoverLooks, Palette, Ui } from './Theme';
 
 /**
@@ -127,7 +131,8 @@ struct SyncedLyrics {
   private scroller: ListScroller = new ListScroller();
   private timer: number = -1;
   private touched: number = 0;
-  private behind: boolean = false;
+  /** The person has scrolled away from the line being sung. */
+  @Local away: boolean = false;
 
   aboutToAppear(): void {
     this.active = this.now();
@@ -135,12 +140,13 @@ struct SyncedLyrics {
       const line = this.now();
       if (line !== this.active) {
         this.active = line;
-        this.behind = true;
+        if (!this.away) {
+          this.follow(true);
+        }
       }
-      // The person may be looking around in the lyrics: follow again three seconds later.
-      if (this.behind && Date.now() - this.touched > 3000) {
-        this.behind = false;
-        this.follow(true);
+      // Left alone for a while: back to the song.
+      if (this.away && Date.now() - this.touched > 8000) {
+        this.back();
       }
     }, 60);
   }
@@ -150,7 +156,12 @@ struct SyncedLyrics {
   }
 
   private now(): number {
-    return Playback.lyrics?.index(Playback.positionNow() / 1000) ?? -1;
+    return Playback.activeLine();
+  }
+
+  private back(): void {
+    this.away = false;
+    this.follow(true);
   }
 
   /** Item 0 is the empty space above the first line. */
@@ -168,7 +179,8 @@ struct SyncedLyrics {
     }
   }
 
-  build() {
+  @Builder
+  lines() {
     Stack() {
       List({ scroller: this.scroller }) {
         ListItem() {
@@ -187,12 +199,11 @@ struct SyncedLyrics {
               .scale({ x: i === this.active ? 1 : 0.95, y: i === this.active ? 1 : 0.95, centerX: 0, centerY: '50%' })
               .animation({ duration: 480, curve: Curve.EaseInOut })
               .onClick(() => {
-                Playback.seek(line.time * 1000);
+                Playback.seek(Math.max(0, line.time + Playback.lyricOffset) * 1000);
                 if (!Playback.isPlaying) {
                   Playback.resume();
                 }
-                this.touched = 0;
-                this.behind = true;
+                this.away = false;
               })
           }
         }, (line: LyricLine, i: number) => i + line.text)
@@ -207,7 +218,7 @@ struct SyncedLyrics {
       .onTouch((event: TouchEvent) => {
         if (event.type === TouchType.Move) {
           this.touched = Date.now();
-          this.behind = true;
+          this.away = true;
         }
       })
       .onAppear(() => {
@@ -228,6 +239,19 @@ struct SyncedLyrics {
     .onAreaChange((_: Area, now: Area) => {
       this.room = Number(now.height);
     })
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      this.lines()
+      if (this.away) {
+        Pill({ text: '回到当前歌词', icon: $r('app.media.ic_down'), tapped: () => this.back() })
+          .margin({ bottom: 22 })
+          .transition(TransitionEffect.OPACITY.animation({ duration: 220 }))
+      }
+    }
+    .width('100%')
+    .height('100%')
   }
 }
 
@@ -357,6 +381,37 @@ export struct LyricsPane {
   @Param fontSize: number = 22;
   @Param anchor: number = 0.28;
   @Local searching: boolean = false;
+  @Local timing: boolean = false;
+
+  @Builder
+  timingSheet() {
+    TimingButtons({ value: Playback.lyricOffset, changed: (delta: number) => Playback.adjustLyrics(delta) })
+  }
+
+  /** 导入歌词文件 */
+  private async importLyrics(): Promise<void> {
+    const track = Playback.current;
+    if (track === null) {
+      return;
+    }
+    try {
+      const options = new picker.DocumentSelectOptions();
+      options.maxSelectNumber = 1;
+      options.fileSuffixFilters = ['歌词|.lrc,.txt'];
+      const uris = await new picker.DocumentViewPicker(App.context).select(options);
+      if (uris.length === 0) {
+        return;
+      }
+      const lyrics = Lyrics.parse(decodeText(Files.bytes(uris[0], 4 * 1024 * 1024)), '导入的歌词');
+      if (lyrics !== null) {
+        Playback.useLyrics(track, lyrics);
+      } else {
+        Playback.notice = '这个文件里没有歌词。';
+      }
+    } catch (_) {
+      Playback.notice = '没能读取歌词文件。';
+    }
+  }
 
   @Builder
   searchSheet() {
@@ -375,6 +430,16 @@ export struct LyricsPane {
         .onClick(() => {
           this.searching = true;
         })
+      MenuItem({ content: '导入歌词文件' })
+        .onClick(() => {
+          this.importLyrics();
+        })
+      if (Playback.lyrics?.synced) {
+        MenuItem({ content: '调整歌词时间' })
+          .onClick(() => {
+            this.timing = true;
+          })
+      }
       MenuItem({ content: '重新自动查找' }).onClick(() => Playback.retryLyrics())
     }
   }
@@ -407,6 +472,9 @@ export struct LyricsPane {
             Pill({ text: '搜索歌词', icon: $r('app.media.ic_search'), tapped: () => {
               this.searching = true;
             } })
+            Pill({ text: '导入歌词文件', tapped: () => {
+              this.importLyrics();
+            } })
           }
         }
         .width('100%')
@@ -421,6 +489,9 @@ export struct LyricsPane {
         .height(40)
         .accessibilityText('歌词选项')
         .bindMenu(this.menu())
+        .bindSheet($$this.timing, this.timingSheet(), {
+          height: SheetSize.FIT_CONTENT, title: { title: '歌词时间' }, backgroundColor: Palette.sheet, dragBar: true, maskColor: '#33000000'
+        })
       }
     }
     .width('100%')
@@ -435,6 +506,8 @@ export struct LyricsPane {
 @ComponentV2
 export struct ImmersiveLyrics {
   @Local controls: boolean = false;
+  /** An unfolded phone: the cover beside the lyrics, as on the Mac. */
+  @Local wide: boolean = false;
   private timer: number = -1;
 
   aboutToAppear(): void {
@@ -493,7 +566,22 @@ export struct ImmersiveLyrics {
         .width('100%')
         .padding({ top: 10 })
 
-        LyricsPane({ fontSize: Prefs.immersiveLyricSize, anchor: 0.36 }).layoutWeight(1)
+        Row({ space: 32 }) {
+          if (this.wide) {
+            Column() {
+              Cover({ path: Playback.current?.art ?? '', corner: 20 })
+            }
+            .width('40%')
+            .shadow({ radius: 40, color: '#66000000', offsetY: 14 })
+          }
+          Column() {
+            LyricsPane({ fontSize: Prefs.immersiveLyricSize, anchor: 0.36 })
+          }
+          .layoutWeight(1)
+          .height('100%')
+        }
+        .width('100%')
+        .layoutWeight(1)
 
         if (this.controls) {
           Column({ space: 6 }) {
@@ -510,6 +598,9 @@ export struct ImmersiveLyrics {
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_: Area, now: Area) => {
+      this.wide = Number(now.width) >= 600;
+    })
     .onClick(() => this.showControls())
   }
 }

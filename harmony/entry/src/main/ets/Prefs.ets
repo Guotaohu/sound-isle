@@ -11,7 +11,8 @@ class PrefsModel {
   @Trace flowingBackground: boolean = true;
   @Trace pauseDim: boolean = true;
   @Trace coverTint: boolean = true;
-  @Trace coverFlowFlip: boolean = true;
+  @Trace discInertia: boolean = true;
+  @Trace haptics: boolean = true;
   @Trace autoLyrics: boolean = true;
   @Trace albumYearsOnline: boolean = true;
   @Trace albumCoversOnline: boolean = true;
@@ -27,7 +28,8 @@ class PrefsModel {
     this.flowingBackground = this.bool('flowingBackground');
     this.pauseDim = this.bool('pauseDim');
     this.coverTint = this.bool('coverTint');
-    this.coverFlowFlip = this.bool('coverFlowFlip');
+    this.discInertia = this.bool('discInertia');
+    this.haptics = this.bool('haptics');
     this.autoLyrics = this.bool('autoLyrics');
     this.albumYearsOnline = this.bool('albumYearsOnline');
     this.albumCoversOnline = this.bool('albumCoversOnline');

@@ -2,7 +2,9 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { media } from '@kit.MediaKit';
 import { image } from '@kit.ImageKit';
 import { CueFile, CueSheet, decodeText, leadingNumber } from '../core/CueSheet';
+import { cleanTag, coverScore } from '../core/TagText';
 import { readTags, Tags } from '../core/Tags';
+import { Codecs, Probe } from './Codecs';
 import { TextKeys, UNKNOWN_ALBUM, UNKNOWN_ARTIST } from '../core/TextKeys';
 import { Files } from './Files';
 import { copyData, stableId, TrackData } from './Models';
@@ -11,11 +13,17 @@ import { copyData, stableId, TrackData } from './Models';
 export interface CachedMeta {
   stamp: string;
   data: TrackData;
+  /** The CUE sheet inside the file, for whole albums. */
+  sheet: string;
 }
 
-export const AUDIO = ['mp3', 'flac', 'm4a', 'mp4', 'aac', 'ogg', 'oga', 'opus', 'wav'];
+interface Reading {
+  data: TrackData;
+  sheet: string;
+}
+
+export const AUDIO = ['mp3', 'flac', 'm4a', 'm4b', 'mp4', 'aac', 'alac', 'ogg', 'oga', 'opus', 'wav', 'ape', 'wma', 'asf', 'wv', 'aiff', 'aif', 'aifc', 'caf'];
 export const EXTRA = ['lrc', 'cue', 'jpg', 'jpeg', 'png', 'webp'];
-const COVER_NAMES = ['cover', 'folder', 'front', 'album', 'albumart'];
 const PICTURES = ['jpg', 'jpeg', 'png', 'webp'];
 
 class Entry {
@@ -100,10 +108,14 @@ export class Scanner {
         return [];
       }
       const cached = this.old[entry.path];
-      const data = cached && cached.stamp === entry.stamp ? cached.data : await this.read(entry);
-      const meta: CachedMeta = { stamp: entry.stamp, data: data };
-      this.cache[entry.path] = meta;
-      bases.set(entry.path, data);
+      if (cached && cached.stamp === entry.stamp) {
+        this.cache[entry.path] = cached;
+      } else {
+        const found = await this.read(entry);
+        const meta: CachedMeta = { stamp: entry.stamp, data: found.data, sheet: found.sheet };
+        this.cache[entry.path] = meta;
+      }
+      bases.set(entry.path, this.cache[entry.path].data);
       this.found += 1;
       this.onProgress(this.found);
     }
@@ -132,7 +144,15 @@ export class Scanner {
       if (consumed.has(entry.path)) {
         continue;
       }
-      const d = copyData(bases.get(entry.path) as TrackData);
+      const base = bases.get(entry.path) as TrackData;
+      const inside = this.cache[entry.path].sheet;
+      const sheet = inside.length > 0 ? CueSheet.parse(inside) : null;
+      if (sheet !== null && sheet.files[0].entries.length > 1) {
+        const disc = sheet.disc || CueSheet.discNumber(entry.stem) || CueSheet.discNumber(folderName);
+        this.split(sheet, sheet.files[0], base, disc, lyrics).forEach((s: TrackData) => result.push(s));
+        continue;
+      }
+      const d = copyData(base);
       const stem = TextKeys.folded(entry.stem);
       d.lrc = lyrics.find((l: Entry) => TextKeys.folded(l.stem) === stem)?.path ?? '';
       result.push(d);
@@ -188,12 +208,59 @@ export class Scanner {
     return large.length === 1 ? large[0] : undefined;
   }
 
-  private async read(entry: Entry): Promise<TrackData> {
+  private async read(entry: Entry): Promise<Reading> {
+    // "陈奕迅 - 十年.ape" without tags still says who sings what.
+    const dash = entry.stem.indexOf(' - ');
+    const singer = dash > 0 ? entry.stem.substring(0, dash).trim() : UNKNOWN_ARTIST;
+    const title = dash > 0 ? entry.stem.substring(dash + 3).trim() : entry.stem;
     const d: TrackData = {
-      id: stableId(entry.path), path: entry.path, file: entry.name, title: entry.stem, artist: UNKNOWN_ARTIST,
-      album: UNKNOWN_ALBUM, albumArtist: UNKNOWN_ARTIST, duration: 0, track: 0, disc: 0, year: '', genre: '',
-      format: entry.ext.toUpperCase(), art: '', lrc: '', start: -1, end: 0
+      id: stableId(entry.path), path: entry.path, file: entry.name, title: title, artist: singer,
+      album: UNKNOWN_ALBUM, albumArtist: '', duration: 0, track: 0, disc: 0, year: '', genre: '',
+      format: entry.ext.toUpperCase(), codec: '', sampleRate: 0, channels: 0, bits: 0, bitRate: 0, label: '',
+      art: '', lrc: '', start: -1, end: 0
     };
+    const result: Reading = { data: d, sheet: '' };
+    const probe = await Codecs.probe(entry.path);
+    if (probe !== null) {
+      this.describe(d, probe);
+      result.sheet = d.duration > 600000 ? probe.tags['cuesheet'] ?? '' : '';
+    } else {
+      await this.readWithSystem(entry, result);
+    }
+    d.albumArtist = d.albumArtist || d.artist;
+    return result;
+  }
+
+  private describe(d: TrackData, probe: Probe): void {
+    const tag = (names: string[]): string => {
+      for (const name of names) {
+        const value = cleanTag(probe.tags[name]);
+        if (value.length > 0) {
+          return value;
+        }
+      }
+      return '';
+    };
+    d.title = tag(['title']) || d.title;
+    d.artist = tag(['artist', 'author']) || d.artist;
+    d.album = tag(['album']) || d.album;
+    d.albumArtist = tag(['album_artist', 'albumartist', 'album artist']);
+    d.track = leadingNumber(tag(['track', 'tracknumber']));
+    d.disc = leadingNumber(tag(['disc', 'discnumber']));
+    d.year = tag(['date', 'year']);
+    d.genre = tag(['genre']);
+    d.label = tag(['label', 'publisher', 'organization']);
+    d.duration = probe.duration;
+    d.codec = probe.codec;
+    d.sampleRate = probe.sampleRate;
+    d.channels = probe.channels;
+    d.bits = probe.bits;
+    d.bitRate = probe.bitRate;
+  }
+
+  /** Files the decoder can't read: what the system's own reader says. */
+  private async readWithSystem(entry: Entry, result: Reading): Promise<void> {
+    const d = result.data;
     let file: fs.File | null = null;
     let extractor: media.AVMetadataExtractor | null = null;
     try {
@@ -205,20 +272,21 @@ export class Scanner {
       extractor = await media.createAVMetadataExtractor();
       extractor.fdSrc = { fd: file.fd, offset: 0, length: entry.size };
       const meta = await extractor.fetchMetadata();
-      d.title = meta.title?.trim() || entry.stem;
-      d.artist = meta.artist?.trim() || UNKNOWN_ARTIST;
-      d.album = meta.album?.trim() || UNKNOWN_ALBUM;
-      d.albumArtist = tags.albumArtist || meta.albumArtist?.trim() || d.artist;
+      d.title = cleanTag(meta.title) || d.title;
+      d.artist = cleanTag(meta.artist) || d.artist;
+      d.album = cleanTag(meta.album) || d.album;
+      d.albumArtist = tags.albumArtist || cleanTag(meta.albumArtist);
       d.duration = Number(meta.duration ?? 0) || 0;
-      d.genre = meta.genre?.trim() ?? '';
+      d.genre = cleanTag(meta.genre);
       d.year = d.year || (meta.dateTime ?? '');
+      d.sampleRate = Number(meta.sampleRate ?? 0) || 0;
+      result.sheet = d.duration > 600000 ? tags.cueSheet : '';
     } catch (_) {
       // Unreadable tags: the file name is the title.
     } finally {
       await this.release(extractor);
       Files.close(file);
     }
-    return d;
   }
 
   private async release(extractor: media.AVMetadataExtractor | null): Promise<void> {
@@ -231,13 +299,22 @@ export class Scanner {
 
   private async artwork(song: TrackData, key: string, files: Entry[]): Promise<string> {
     const source = files.find((f: Entry) => f.path === song.path);
-    const covers = files.filter((f: Entry) => PICTURES.includes(f.ext) && COVER_NAMES.includes(f.stem.toLowerCase()));
-    covers.sort((a: Entry, b: Entry) => COVER_NAMES.indexOf(a.stem.toLowerCase()) - COVER_NAMES.indexOf(b.stem.toLowerCase()));
+    const pictures = files.filter((f: Entry) => PICTURES.includes(f.ext));
+    const stems = files.filter((f: Entry) => AUDIO.includes(f.ext)).map((f: Entry) => f.stem.trim().toLowerCase());
+    const covers = pictures.filter((p: Entry) => coverScore(p.stem, stems, pictures.length === 1) > 0);
+    covers.sort((a: Entry, b: Entry) => coverScore(b.stem, stems, false) - coverScore(a.stem, stems, false));
     const path = this.artDir + '/' + stableId(key + '\u001F' + (source?.stamp ?? '') + '\u001F' + (covers[0]?.stamp ?? '')) + '.jpg';
     if (Files.exists(path)) {
       return path;
     }
-    const inside = source ? await this.embedded(source) : null;
+    if (source && await Codecs.cover(source.path, path + '.tmp')) {
+      const data = Files.bytes(path + '.tmp', 40 * 1024 * 1024);
+      Files.remove(path + '.tmp');
+      if (data.length > 0 && await Files.savePicture(data.slice().buffer as ArrayBuffer, path, 1000)) {
+        return path;
+      }
+    }
+    const inside = source && !source.ext.match(/^(ape|wma|asf|wv|aiff?|aifc|caf)$/) ? await this.embedded(source) : null;
     if (inside !== null && await Files.savePixels(inside, path)) {
       return path;
     }

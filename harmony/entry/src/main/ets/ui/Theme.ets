@@ -1,4 +1,5 @@
 import { image } from '@kit.ImageKit';
+import { Track } from '../library/Models';
 
 /** Dark only, restrained: soft white for emphasis; colour comes from the album covers. */
 export class Palette {
@@ -20,6 +21,8 @@ class UiModel {
   @Trace bottom: number = 20;
   @Trace nowPlaying: boolean = false;
   @Trace immersive: boolean = false;
+  /** The song whose 歌曲信息 are shown. */
+  @Trace inspected: Track | null = null;
   readonly pages: NavPathStack = new NavPathStack();
 
   /** 返回: closes what lies on top first. True when something was closed. */
