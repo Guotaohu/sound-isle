@@ -114,28 +114,37 @@ struct CoverFlowStrip: View, Equatable {
     var flipped = false
 
     static func == (a: CoverFlowStrip, b: CoverFlowStrip) -> Bool {
-        a.index == b.index && a.playingAlbum == b.playingAlbum && a.coverWidth == b.coverWidth
-            && a.flipped == b.flipped && a.albums.map(\.id) == b.albums.map(\.id)
+        guard a.index == b.index, a.playingAlbum == b.playingAlbum, a.coverWidth == b.coverWidth,
+              a.flipped == b.flipped, a.albums.count == b.albums.count else { return false }
+        return a.visible.allSatisfy { i in
+            a.albums[i].id == b.albums[i].id && a.albums[i].tracks == b.albums[i].tracks
+        }
+    }
+
+    private var visible: Range<Int> {
+        let centre = max(0, min(index, albums.count - 1))
+        return max(0, centre - 3)..<min(albums.count, centre + 4)
     }
 
     var body: some View {
-        let index = min(max(self.index, 0), albums.count - 1)
-        let centreIsPlaying = playingAlbum == albums[index].id
-        let discShift: CGFloat = centreIsPlaying ? coverWidth * 0.24 : 0
+        let index = max(0, min(self.index, albums.count - 1))
+        let centreIsPlaying = !albums.isEmpty && playingAlbum == albums[index].id
+        let discShift: CGFloat = centreIsPlaying && !flipped ? coverWidth * 0.24 : 0
         ZStack {
-            ForEach(albums.indices.filter { abs($0 - index) <= 3 }, id: \.self) { position in
+            ForEach(visible, id: \.self) { position in
                 let offset = position - index
                 let album = albums[position]
                 let side = CGFloat(offset.signum())
                 let x: CGFloat = offset == 0 ? -discShift
                     : CGFloat(offset) * coverWidth * 0.34 + side * coverWidth * 0.46 + (offset > 0 ? discShift * 1.3 : -discShift)
-                item(album, centre: offset == 0, showDisc: offset == 0 && centreIsPlaying, turn: Double(side))
+                item(album, centre: offset == 0, showDisc: offset == 0 && centreIsPlaying && !flipped, turn: Double(side))
                     .rotation3DEffect(.degrees(Double(side) * -55), axis: (x: 0, y: 1, z: 0), anchor: .center, perspective: 0.7)
                     .scaleEffect(offset == 0 ? 1 : 0.84)
                     .offset(x: x)
                     .opacity(offset == 0 ? 1 : [0, 0.9, 0.6, 0.3][min(abs(offset), 3)])
                     .zIndex(Double(10 - abs(offset)))
                     .onTapGesture {
+                        store.cancelFlowSpin()
                         if offset != 0 { store.flowIndex = position }
                         else if flipped { store.flowFlipped = false }
                         else if centreIsPlaying { store.togglePlayback() }
@@ -159,11 +168,12 @@ struct CoverFlowStrip: View, Equatable {
         let image = store.thumbnail(album.artwork, side: Int(coverWidth * 2))
         return VStack(spacing: 4) {
             ZStack {
-                if centre {
+                if album.id == playingAlbum {
                     SpinningDisc(store: store, image: image)
                         .frame(width: coverWidth * 0.94)
                         .offset(x: showDisc ? coverWidth * 0.5 : 0)
                         .opacity(showDisc ? 1 : 0)
+                        .allowsHitTesting(false)
                 }
                 FlipCard(angle: centre && flipped ? 180 : 0) {
                     FlowArt(image: image, turn: turn)

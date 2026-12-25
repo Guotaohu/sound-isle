@@ -83,12 +83,12 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var notice: String?
     private var noticeTask: Task<Void, Never>?
     @Published var shelf: Shelf = .home
-    @Published var query: String = ""
+    @Published var query: String = "" { didSet { if !query.isEmpty { cancelFlowSpin() } } }
     @Published var immersive: Bool = false {
-        didSet { if immersive { flowStage = false } }
+        didSet { if immersive { cancelFlowSpin(); flowStage = false } }
     }
     /// Full-window cover flow.
-    @Published var flowStage = false
+    @Published var flowStage = false { didSet { if oldValue && !flowStage { cancelFlowSpin() } } }
     /// Album selected in the cover flow (shared by the inline flow and the full-window stage).
     @Published var flowIndex = 0 { didSet { if flowIndex != oldValue { flowFlipped = false } } }
     @Published var lyricsPanel: Bool = true
@@ -100,7 +100,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     @Published var immersiveBar = false
     @Published var coverFlow = UserDefaults.standard.bool(forKey: "coverFlow") {
-        didSet { UserDefaults.standard.set(coverFlow, forKey: "coverFlow") }
+        didSet { if !coverFlow { cancelFlowSpin() }; UserDefaults.standard.set(coverFlow, forKey: "coverFlow") }
     }
     @Published var repeatMode = RepeatMode.off
     @Published private(set) var shuffling = false
@@ -242,6 +242,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func navigate(_ destination: Shelf) {
+        cancelFlowSpin()
         immersive = false
         flowStage = false
         query = ""
@@ -249,6 +250,8 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func reindex() {
+        cancelFlowSpin()
+        let selected = flowAlbum?.id
         byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // Pinyin and simplified spellings are worked out once per song and reused until its names change.
         var keys: [UUID: SearchKey] = [:]
@@ -265,6 +268,9 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             Artist(id: id, tracks: rows.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         albumIndex = Dictionary(albums.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let restored = PlaybackPlan.selection(previous: flowIndex, matching: selected.flatMap { albumIndex[$0] }, count: albums.count)
+        if restored != flowIndex { flowIndex = restored }
+        if selected != flowAlbum?.id { flowFlipped = false }
         artistIndex = Dictionary(artists.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -617,9 +623,9 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func clearUpcoming() {
-        let keep = currentID.map { [$0] } ?? []
+        let keep = PlaybackPlan.history(queue, through: currentID)
         queue = keep
-        originalQueue = keep
+        originalQueue = shuffling ? originalQueue.filter(Set(keep).contains) : keep
     }
 
     /// Drag to reorder the songs after the current one.
@@ -657,14 +663,21 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         pace.setRate(playing || !dim ? 1 : 0.25, tau: 1.2)
     }
 
-    func moveFlow(_ step: Int) {
+    func cancelFlowSpin() {
+        guard flowSpinning else { return }
         spinTask?.cancel()
+        spinTask = nil
         flowSpinning = false
+    }
+
+    func moveFlow(_ step: Int) {
+        cancelFlowSpin()
         guard !albums.isEmpty else { return }
         flowIndex = min(max(flowIndex + step, 0), albums.count - 1)
     }
 
     func playAlbum(_ album: Album, from id: UUID? = nil) {
+        cancelFlowSpin()
         guard let first = id ?? album.tracks.first?.id else { return }
         if currentID == first, playing || loadingAudio { return }
         play(first, in: album.tracks)
@@ -676,18 +689,8 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let start = min(max(flowIndex, 0), albums.count - 1)
         var target = Int.random(in: 0..<albums.count)
         if target == start { target = (target + 1 + Int.random(in: 0..<(albums.count - 1))) % albums.count }
-        // Path: big strides while it is fast, then the last eight albums one by one.
-        let direction = target > start ? 1 : -1
-        let distance = abs(target - start)
-        let slow = min(distance, 8)
-        var path: [Int] = []
-        var spot = start
-        let fastEnd = target - direction * slow
-        while spot != fastEnd {
-            spot += direction * min(5, abs(fastEnd - spot))
-            path.append(spot)
-        }
-        for _ in 0..<slow { spot += direction; path.append(spot) }
+        let path = PlaybackPlan.path(from: start, to: target)
+        let slow = min(path.count, 8)
         let slowDelays = [0.09, 0.11, 0.14, 0.18, 0.23, 0.29, 0.37, 0.48]
         flowFlipped = false
         flowSpinning = true
@@ -701,6 +704,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             try? await Task.sleep(nanoseconds: 450_000_000)
             guard let self, !Task.isCancelled else { return }
+            self.spinTask = nil
             self.flowSpinning = false
             if let album = self.flowAlbum { self.playAlbum(album) }
         }
@@ -863,6 +867,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func play(_ id: UUID, in songs: [Track]? = nil) {
+        cancelFlowSpin()
         guard let track = byID[id] else { return }
         if let songs { setQueue(songs.map(\.id), first: id) }
         if !queue.contains(id) { setQueue([id], first: id) }
@@ -871,6 +876,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func togglePlayback() {
+        cancelFlowSpin()
         if loadingAudio { releaseAudio(); return }
         if let audio {
             if audio.isPlaying { audio.pause(); playing = false }
@@ -898,6 +904,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func advance(_ direction: Int, automatically: Bool = false) {
         guard !queue.isEmpty else { return }
+        if !automatically { cancelFlowSpin() }
         if direction == -1, position > 3, !automatically { seek(0); return }
         if automatically, repeatMode == .track, let track = current {
             seek(0)
