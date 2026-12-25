@@ -84,13 +84,19 @@ shot 02-albums 10
 tap "封面流"
 shot 03-coverflow 3
 tap "抽一张"
-shot 04-coverflow-pick 4
+shot 04-coverflow-pick 6
+tap "翻到背面"
+shot 04b-coverflow-back 2
+tap "翻回正面"
 tap "时间线"
 shot 05-timeline 3
 tap "网格"
 sleep 1
 tap "^逆光\|" 6
 shot 06-album 3
+tap "专辑资料"
+shot 06b-profile 2
+tap "专辑资料"
 tap "^播放\|"
 shot 07-playing 4
 tap "^遇见\|"
@@ -99,6 +105,16 @@ tap "^\|迷你播放器$"
 shot 08-now-playing 3
 tap "^\|歌词$"
 shot 09-lyrics 5
+tap "^\|歌词选项$"
+tap "调整歌词时间"
+sleep 1
+tap "^晚 0.5\|"
+shot 09b-lyric-timing 2
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+tap "^\|播放队列$"
+shot 09c-queue 2
+tap "^\|歌词$"
 tap "^\|沉浸歌词$"
 shot 10-immersive 5
 shot 10b-immersive-later 8
@@ -129,12 +145,114 @@ shot 17-artist 3
 adb shell input keyevent KEYCODE_BACK
 adb shell input keyevent KEYCODE_HOME
 shot 14-home-screen-notification 2
+adb shell dumpsys media_session | grep -E "description=|state=PlaybackState" | head -4
 adb shell cmd statusbar expand-notifications
 shot 15-notification 3
+
+
+# Decoded formats: the second song of the WavPack album must really play.
+adb shell cmd statusbar collapse
+adb shell am start -W -n com.guotaohu.soundisle/.ui.MainActivity --es open search >/dev/null
+sleep 3
+adb shell input text "wv"
+sleep 2
+adb shell input keyevent KEYCODE_BACK
+tap "^解码二\|"
+sleep 6
+adb shell dumpsys media_session | grep -E "description=|state=PlaybackState" | head -4 | tee /tmp/session.txt
+if ! grep -q "解码二" /tmp/session.txt || ! grep -qE "PLAYING|state=3" /tmp/session.txt; then
+  echo "::error::The decoded song does not play"; adb logcat -d | grep -iE "isle|ExoPlayer|UnsatisfiedLink" | tail -40; failed=1
+fi
+tap "^\|迷你播放器$"
+shot 18-decoded 2
+tap "^\|更多$"
+shot 18b-menu 1
+tap "^歌曲信息\|"
+shot 19-song-info 2
+
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+
+# Drag the last song of the queue to the front.
+adb shell input keyevent KEYCODE_BACK
+adb shell am start -W -n com.guotaohu.soundisle/.ui.MainActivity --es open search >/dev/null
+sleep 2
+tap "^\|清除$" 2 || true
+tap "歌曲、专辑、歌手" 2 || true
+adb shell input text "zbz"
+sleep 2
+adb shell input keyevent KEYCODE_BACK
+tap "^第二首\|"
+sleep 2
+tap "^\|迷你播放器$"
+sleep 1
+tap "^\|播放队列$"
+shot 20-queue 2
+handle="$(python3 - <<'PY'
+import re, xml.etree.ElementTree as ET, subprocess
+subprocess.run('adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml /tmp/ui.xml', shell=True, capture_output=True)
+found = [list(map(int, re.findall(r'\d+', n.get('bounds')))) for n in ET.parse('/tmp/ui.xml').getroot().iter('node') if n.get('content-desc') == '拖动排序']
+if len(found) >= 2:
+    a, b = found[-1], found[0]
+    print((a[0] + a[2]) // 2, (a[1] + a[3]) // 2, (b[0] + b[2]) // 2, (b[1] + b[3]) // 2 - 20)
+PY
+)"
+echo "drag handle: $handle"
+[[ -n "$handle" ]] && adb shell input swipe $handle 1200
+shot 21-queue-dragged 2
+order="$(python3 - <<'PY'
+import re, subprocess
+subprocess.run('adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml /tmp/ui.xml', shell=True, capture_output=True)
+print(' '.join(re.findall(r'text="(第.首)"', open('/tmp/ui.xml').read())))
+PY
+)"
+echo "queue after dragging: $order"
+[[ "$order" == *"第一首 第三首"* ]] || { echo "::error::Dragging did not change the queue"; failed=1; }
+
+# The home screen widget: placed by hand if this launcher lets us, then its button with the app gone.
+adb shell input keyevent KEYCODE_HOME
+sleep 2
+adb shell input swipe 540 1100 540 1100 1500
+sleep 2
+if tap "^Widgets\|" 3; then
+  sleep 3
+  for _ in 1 2 3 4 5; do adb shell input swipe 540 1900 540 400 250; sleep 1; done
+  tap "声屿" 4 && sleep 3
+  adb shell input swipe 540 1900 540 900 400; sleep 2
+  shot 22-widget-list 1
+  xy="$(python3 - <<'PY'
+import re, xml.etree.ElementTree as ET, subprocess
+subprocess.run('adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml /tmp/ui.xml', shell=True, capture_output=True)
+for n in ET.parse('/tmp/ui.xml').getroot().iter('node'):
+    if '看歌词' in (n.get('text') or '') + (n.get('content-desc') or ''):
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds'))); print((x1 + x2) // 2, max(300, y1 - 160)); break
+PY
+)"
+  [[ -n "$xy" ]] && adb shell input draganddrop $xy 540 1000 2500
+  sleep 3
+  adb shell input keyevent KEYCODE_HOME
+fi
+problems=0
+shot 23-widget 3
+# Close the app from the system's side, then start the music with a tap on the widget.
+tap "^\|暂停$" 2 || true
+sleep 3
+adb shell am kill com.guotaohu.soundisle; sleep 1
+echo "app process before the tap: $(adb shell pidof com.guotaohu.soundisle || echo none)"
+if ! tap "^\|播放$" 3; then
+  # No widget on this launcher: its button's message, with the permission a tap would bring.
+  adb root >/dev/null 2>&1; sleep 4; adb wait-for-device
+  adb shell cmd deviceidle tempwhitelist -d 20000 com.guotaohu.soundisle
+  adb shell am broadcast -n com.guotaohu.soundisle/.playback.MusicWidget -a com.guotaohu.soundisle.widget.toggle
+fi
+sleep 7
+adb shell dumpsys media_session | grep -E "description=|state=PlaybackState" | grep -vi bluetooth | head -2 | sed 's/^/after the widget started the app: /'
+shot 24-widget-playing 1
 
 adb logcat -d > "$shots/logcat.txt"
 if grep -E "FATAL EXCEPTION|AndroidRuntime: " "$shots/logcat.txt" | grep -q .; then
   echo "::error::The app crashed"; grep -A25 "FATAL EXCEPTION" "$shots/logcat.txt" | head -60; exit 1
 fi
 grep -E "soundisle|ExoPlayer|MediaSession" "$shots/logcat.txt" | grep -E " E | W " | head -40 || true
+[[ -z "${failed:-}" ]] || exit 1
 echo "UI check finished with $problems missing element(s)."

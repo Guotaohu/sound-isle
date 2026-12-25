@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="shuffle" android:enabled="true" android:icon="@drawable/shortcut_shuffle" android:shortcutShortLabel="@string/shortcut_shuffle">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.guotaohu.soundisle"
+            android:targetClass="com.guotaohu.soundisle.ui.MainActivity">
+            <extra android:name="open" android:value="shuffle" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="favorites" android:enabled="true" android:icon="@drawable/shortcut_favorites" android:shortcutShortLabel="@string/shortcut_favorites">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.guotaohu.soundisle"
+            android:targetClass="com.guotaohu.soundisle.ui.MainActivity">
+            <extra android:name="open" android:value="favorites" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="search" android:enabled="true" android:icon="@drawable/shortcut_search" android:shortcutShortLabel="@string/shortcut_search">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.guotaohu.soundisle"
+            android:targetClass="com.guotaohu.soundisle.ui.MainActivity">
+            <extra android:name="open" android:value="search" />
+        </intent>
+    </shortcut>
+</shortcuts>

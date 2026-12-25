@@ -35,10 +35,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SpeakerGroup
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -57,13 +60,15 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,7 +77,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -80,14 +87,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
+import androidx.mediarouter.app.SystemOutputSwitcherDialogController
 import com.guotaohu.soundisle.Prefs
 import com.guotaohu.soundisle.core.clock
 import com.guotaohu.soundisle.library.Library
+import com.guotaohu.soundisle.library.Track
+import com.guotaohu.soundisle.library.shareSong
 import com.guotaohu.soundisle.playback.Playback
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /** Where the song is, in milliseconds, read every frame while playing (for lyrics) or a few times a second. */
 @Composable
@@ -166,6 +177,7 @@ fun NowPlayingScreen(onClose: () -> Unit, onImmersive: () -> Unit, onAlbum: (Str
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val context = LocalContext.current
     val favorites by Library.favorites.collectAsState()
     val currentPane by rememberUpdatedState(pane)
 
@@ -226,11 +238,14 @@ fun NowPlayingScreen(onClose: () -> Unit, onImmersive: () -> Unit, onAlbum: (Str
                     val fav = track.id in favorites
                     GlyphButton(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, size = 22,
                         tint = if (fav) Palette.accent else Palette.secondary) { Library.toggleFavorite(track.id) }
-                    MoreMenu(onAlbum = { onAlbum(track.albumId) }, onArtist = { onArtist(track.artistId) })
+                    MoreMenu(track, favorites, onAlbum, onArtist)
                 }
             }
             Spacer(Modifier.height(14.dp))
             ProgressBar()
+            if (Playback.preparing) {
+                Text("正在解码 ${track.format}…", color = Palette.secondary, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+            }
             Spacer(Modifier.height(8.dp))
             Transport()
             Spacer(Modifier.height(10.dp))
@@ -243,6 +258,9 @@ fun NowPlayingScreen(onClose: () -> Unit, onImmersive: () -> Unit, onAlbum: (Str
                     description = "随机播放") { Playback.toggleShuffle() }
                 GlyphButton(if (Playback.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, size = 22,
                     tint = if (Playback.repeatMode != Player.REPEAT_MODE_OFF) Palette.text else Palette.tertiary, description = "重复") { Playback.cycleRepeat() }
+                GlyphButton(Icons.Rounded.SpeakerGroup, size = 22, tint = Palette.tertiary, description = "选择播放设备") {
+                    if (!SystemOutputSwitcherDialogController.showDialog(context)) Playback.notice = "这部手机不能从这里切换播放设备。"
+                }
                 GlyphButton(Icons.Rounded.Fullscreen, size = 24, tint = Palette.tertiary, description = "沉浸歌词") { onImmersive() }
                 val queueTint by animateColorAsState(if (pane == Pane.Queue) Palette.text else Palette.tertiary, label = "q")
                 GlyphButton(Icons.AutoMirrored.Rounded.QueueMusic, size = 22, tint = queueTint, description = "播放队列") {
@@ -285,13 +303,16 @@ private fun SmallHeader() {
 }
 
 @Composable
-private fun MoreMenu(onAlbum: () -> Unit, onArtist: () -> Unit) {
+private fun MoreMenu(track: Track, favorites: Set<String>, onAlbum: (String) -> Unit, onArtist: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     Box {
         GlyphButton(Icons.Rounded.MoreHoriz, size = 22, tint = Palette.secondary, description = "更多") { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("前往专辑") }, onClick = { open = false; onAlbum() })
-            DropdownMenuItem(text = { Text("前往歌手") }, onClick = { open = false; onArtist() })
+            songActions(track, favorites, onAlbum, onArtist) { scope.launch { shareSong(context, track) } }.drop(2).forEach { action ->
+                DropdownMenuItem(text = { Text(action.label) }, onClick = { open = false; action.run() })
+            }
         }
     }
 }
@@ -354,22 +375,39 @@ fun Transport(compact: Boolean = false) {
     }
 }
 
-/** 接下来: the songs still to come, in the order they will play. */
+private val QueueRow = 58.dp
+
+/** 接下来: the songs still to come, in the order they will play. Drag the handle to change it. */
 @Composable
 private fun QueueList(modifier: Modifier) {
-    val upNext = remember(Playback.queue, Playback.index, Playback.shuffle) { Playback.upNext() }
     val queue = Playback.queue
+    // Made anew whenever the queue changes, even if the same places come next.
+    val shown = remember(queue, Playback.index, Playback.shuffle, Playback.orderTurn) { Playback.upNext().toMutableStateList() }
+    val list = rememberLazyListState()
+    var dragged by remember { mutableStateOf<Int?>(null) }
+    var origin by remember { mutableIntStateOf(0) }
+    var pull by remember { mutableFloatStateOf(0f) }
+    val view = LocalView.current
+    val row = with(LocalDensity.current) { QueueRow.toPx() }
     Column(modifier) {
-        Text("接下来播放", color = Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
-        if (upNext.isEmpty()) {
-            Text("队列里没有更多歌曲了", color = Palette.tertiary, fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (shown.isEmpty()) "接下来" else "接下来 · ${shown.size} 首", color = Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f))
+            if (shown.isNotEmpty()) Text("清空", color = Palette.secondary, fontSize = 14.sp, modifier = Modifier.clickable { Playback.clearUpcoming() }.padding(8.dp))
+        }
+        if (shown.isEmpty()) {
+            Text("这首播完就结束了。\n长按歌曲，可以选「下一首播放」或「添加到播放队列」。", color = Palette.tertiary, fontSize = 14.sp, lineHeight = 22.sp)
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(upNext, key = { queue.getOrNull(it)?.id + "#" + it }) { i ->
+        LazyColumn(Modifier.fillMaxSize(), state = list) {
+            items(shown, key = { it.toString() + "#" + queue.getOrNull(it)?.id }) { i ->
                 val t = queue.getOrNull(i) ?: return@items
+                val held = dragged == i
                 Row(
-                    Modifier.fillMaxWidth().clickable { Playback.jump(i) }.padding(vertical = 7.dp),
+                    (if (held) Modifier.zIndex(1f).graphicsLayer { translationY = pull } else Modifier.animateItem())
+                        .fillMaxWidth().height(QueueRow)
+                        .background(if (held) Color(0xFF2A2725) else Color.Transparent, RoundedCornerShape(10.dp))
+                        .clickable { Playback.jump(i) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Cover(t.artwork, Modifier.size(42.dp), radius = 6.dp)
@@ -379,6 +417,32 @@ private fun QueueList(modifier: Modifier) {
                         Text(t.artist, color = Palette.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     GlyphButton(Icons.Rounded.Close, size = 18, tint = Palette.tertiary, description = "移出队列") { Playback.remove(i) }
+                    Icon(Icons.Rounded.DragHandle, "拖动排序", tint = Palette.tertiary, modifier = Modifier.size(22.dp).pointerInput(shown) {
+                        fun drop() {
+                            val to = shown.indexOf(i)
+                            dragged = null
+                            pull = 0f
+                            if (to >= 0) Playback.moveUpcoming(origin, to)
+                        }
+                        detectVerticalDragGestures(
+                            onDragStart = { dragged = i; origin = shown.indexOf(i); pull = 0f; tick(view) },
+                            onDragEnd = { drop() },
+                            onDragCancel = { drop() },
+                            onVerticalDrag = { change, amount ->
+                                change.consume()
+                                pull += amount
+                                val at = shown.indexOf(i)
+                                val to = (at + (pull / row).roundToInt()).coerceIn(shown.indices)
+                                if (at >= 0 && to != at) {
+                                    // Without this the list would scroll along with its first song.
+                                    list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+                                    shown.add(to, shown.removeAt(at))
+                                    pull -= (to - at) * row
+                                    tick(view)
+                                }
+                            },
+                        )
+                    })
                 }
             }
         }

@@ -7,7 +7,7 @@ plugins {
 }
 
 // The version people see. Changing it and pushing to main publishes a new Android release.
-val appVersion = "1.1.0"
+val appVersion = "1.2.0"
 val versionParts = appVersion.split(".").map { it.toInt() }
 
 // Release signing comes from the CI (secrets); local builds without it get the debug key.
@@ -92,6 +92,9 @@ dependencies {
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // The system's own list of speakers and headphones.
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
 
     testImplementation("junit:junit:4.13.2")
 }

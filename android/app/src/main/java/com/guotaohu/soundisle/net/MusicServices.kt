@@ -21,6 +21,11 @@ import kotlin.math.max
 /** A release of the Android app on GitHub. */
 data class AppRelease(val version: String, val page: String, val apk: String?, val apkSize: Long)
 
+/** An encyclopedia article picked for an album or a singer. */
+data class WikiProfile(val title: String, val extract: String, val link: String)
+
+data class WikiResult(val pageId: Long, val title: String)
+
 /** One result of a lyrics search, from LRCLIB or NetEase. */
 data class LyricCandidate(
     val title: String,
@@ -432,6 +437,26 @@ object MusicServices {
         val pick = list.firstOrNull { plain(it.optString("title")) == wanted && isMusic(it) }
 
         return pick?.optJSONObject("thumbnail")?.optString("source")
+    }
+
+    suspend fun searchWiki(term: String, locale: String): List<WikiResult> {
+        val (status, body) = get("https://$locale.wikipedia.org/w/api.php?" + query(
+            "action" to "query", "format" to "json", "formatversion" to "2", "list" to "search", "srsearch" to term, "srlimit" to "10"))
+        if (status != 200) throw Unreachable("百科服务暂时不可用。")
+        val found = runCatching { JSONObject(body).optJSONObject("query")?.optJSONArray("search") }.getOrNull() ?: return emptyList()
+        return (0 until found.length()).map { found.getJSONObject(it) }.map { WikiResult(it.getLong("pageid"), it.getString("title")) }
+    }
+
+    /** The introduction of an article; null when it has none. */
+    suspend fun wikiProfile(result: WikiResult, locale: String): WikiProfile? {
+        val pairs = mutableListOf("action" to "query", "format" to "json", "formatversion" to "2", "prop" to "extracts", "exintro" to "1",
+            "explaintext" to "1", "redirects" to "1", "pageids" to result.pageId.toString())
+        if (locale == "zh") pairs += "variant" to "zh-cn"
+        val (status, body) = get("https://$locale.wikipedia.org/w/api.php?" + query(*pairs.toTypedArray()))
+        if (status != 200) throw Unreachable("百科服务暂时不可用。")
+        val page = runCatching { JSONObject(body).getJSONObject("query").getJSONArray("pages").getJSONObject(0) }.getOrNull() ?: return null
+        val extract = page.optString("extract").trim().takeIf { it.isNotEmpty() } ?: return null
+        return WikiProfile(page.optString("title", result.title), extract, "https://$locale.wikipedia.org/?curid=${result.pageId}")
     }
 
     private suspend fun neteasePhoto(name: String): String? {

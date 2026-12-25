@@ -52,6 +52,22 @@ FILE "陈奕迅 - 准备中.wav" WAVE
 CUE
 iconv -f UTF-8 -t GB18030 "$tmp/album.cue" > "$out/陈奕迅 - 准备中/陈奕迅 - 准备中.cue"
 
+# Formats Android can't play by itself: a CUE album in one WavPack file, and a WMA named "singer - title".
+mkdir -p "$out/解码测试"
+ffmpeg -loglevel error -f lavfi -i "sine=frequency=350:duration=60" -c:a wavpack "$out/解码测试/album.wv"
+cat > "$out/解码测试/album.cue" <<'CUE'
+PERFORMER "测试歌手"
+TITLE "解码专辑"
+FILE "album.wv" WAVE
+  TRACK 01 AUDIO
+    TITLE "解码一"
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    TITLE "解码二"
+    INDEX 01 00:30:00
+CUE
+ffmpeg -loglevel error -f lavfi -i "sine=frequency=500:duration=20" -c:a wmav2 "$out/散曲/林俊杰 - 江南.wma"
+
 # No tags at all: the file name becomes the title.
 ffmpeg -loglevel error -f lavfi -i "sine=frequency=600:duration=20" -c:a libmp3lame -b:a 96k "$out/散曲/无名小调.mp3"
 rm -rf "$tmp"

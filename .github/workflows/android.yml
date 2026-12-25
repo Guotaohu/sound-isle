@@ -40,6 +40,20 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
+      - name: Audio decoder (FFmpeg), kept between builds
+        id: decoder
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/app/src/main/jniLibs
+            android/native/build/*.tar.xz
+          key: android-decoder-${{ hashFiles('android/native/**') }}
+
+      - name: Build the audio decoder
+        if: steps.decoder.outputs.cache-hit != 'true'
+        working-directory: .
+        run: bash android/native/build.sh
+
       - name: Pick version
         id: version
         env:
@@ -116,5 +130,5 @@ jobs:
           set -euo pipefail
           day="$(TZ=Europe/Berlin date '+%Y 年 %-m 月 %-d 日')"
           sed -e "s/{{VERSION}}/$VERSION/g" -e "s/{{DATE}}/$day/g" .github/android-release-notes.md > "$RUNNER_TEMP/notes.md"
-          gh release create "android-v$VERSION" "$APK" \
+          gh release create "android-v$VERSION" "$APK" android/native/build/ffmpeg-*.tar.xz \
             --target "$GITHUB_SHA" --title "声屿 安卓版 $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest=false

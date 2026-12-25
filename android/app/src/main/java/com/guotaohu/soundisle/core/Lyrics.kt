@@ -25,6 +25,10 @@ data class Lyrics(
         return if (lower == 0) null else lower - 1
     }
 
+    /** The same lyrics moved later (or, below zero, earlier) by [seconds]. */
+    fun shifted(seconds: Double): Lyrics =
+        if (seconds == 0.0) this else copy(lines = lines.map { it.copy(time = maxOf(0.0, it.time + seconds)) })
+
     /** Back to LRC text, for keeping found lyrics on disk. */
     fun toLrc(): String {
         if (lines.isEmpty()) return plain

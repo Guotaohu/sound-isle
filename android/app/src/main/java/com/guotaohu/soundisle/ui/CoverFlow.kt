@@ -34,6 +34,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,12 +43,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,18 +58,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.guotaohu.soundisle.Prefs
 import com.guotaohu.soundisle.core.clock
 import com.guotaohu.soundisle.library.Album
 import com.guotaohu.soundisle.library.LibrarySnapshot
 import com.guotaohu.soundisle.playback.Playback
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 /**
- * Albums as a row of covers turned toward the middle. Tap the middle cover to turn it over and see its songs;
- * 「抽一张」 slides to a random album and pulls it out of the row.
+ * Albums as a row of covers turned toward the middle, as in the Mac app. Tapping the middle cover plays the album:
+ * its disc slides out from behind the cover and turns. 「抽一张」 spins to a random album and plays it.
  */
 @Composable
 fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
@@ -75,16 +77,19 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("还没有专辑", color = Palette.tertiary) }
         return
     }
-    val pager = rememberPagerState { albums.size }
+    val pager = rememberPagerState(initialPage = remember { albums.indexOfFirst { it.id == Playback.current?.albumId }.coerceAtLeast(0) }) { albums.size }
+    val view = LocalView.current
     var flipped by remember { mutableStateOf<String?>(null) }
-    var lifted by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
+    LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { tick(view) } }
     LaunchedEffect(pager.currentPage) { if (albums.getOrNull(pager.currentPage)?.id != flipped) flipped = null }
 
+    fun press(album: Album) = if (album.id == Playback.current?.albumId) Playback.toggle() else Playback.play(album.tracks)
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val cover = min(maxWidth * 0.64f, 320.dp)
+        val cover = min(min(maxWidth * 0.56f, maxHeight * 0.42f), 340.dp)
         val side = (maxWidth - cover) / 2
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.weight(0.6f))
@@ -99,30 +104,37 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
                 val album = albums[page]
                 val offset = (pager.currentPage - page) + pager.currentPageOffsetFraction
                 val clamped = offset.coerceIn(-1.5f, 1.5f)
-                val isLifted = lifted == album.id
-                val lift by animateFloatAsState(if (isLifted) 1f else 0f, spring(dampingRatio = 0.7f, stiffness = 300f), label = "lift")
+                val here = album.id == Playback.current?.albumId
+                val out by animateFloatAsState(if (here && page == pager.currentPage && flipped == null) 1f else 0f,
+                    spring(dampingRatio = 0.85f, stiffness = 160f), label = "disc")
                 Box(
                     Modifier
                         .zIndex(10f - abs(offset))
                         .graphicsLayer {
                             rotationY = clamped.coerceIn(-1f, 1f) * 50f
-                            val s = 1f - 0.16f * abs(clamped).coerceAtMost(1f) + 0.06f * lift
+                            val s = 1f - 0.16f * abs(clamped).coerceAtMost(1f)
                             scaleX = s
                             scaleY = s
                             translationX = offset * size.width * 0.36f
-                            translationY = -lift * 26.dp.toPx()
                             alpha = 1f - 0.3f * abs(clamped).coerceAtMost(1f)
                             cameraDistance = 16f * density.density
                         },
                     contentAlignment = Alignment.Center,
                 ) {
+                    if (out > 0.01f) {
+                        Disc(album.artwork, turning = here && Playback.isPlaying, modifier = Modifier.fillMaxWidth(0.94f).graphicsLayer {
+                            translationX = out * size.width * 0.44f
+                            alpha = out
+                        })
+                    }
                     FlipCard(
+                        modifier = Modifier.graphicsLayer { translationX = -out * size.width * 0.2f },
                         album = album,
                         flipped = flipped == album.id,
                         onTap = {
                             if (page != pager.currentPage) scope.launch { pager.animateScrollToPage(page) }
-                            else if (Prefs.coverFlowFlip.value) flipped = if (flipped == album.id) null else album.id
-                            else nav.open(Screen.AlbumPage(album.id))
+                            else if (flipped != null) flipped = null
+                            else press(album)
                         },
                         onLong = { nav.open(Screen.AlbumPage(album.id)) },
                     )
@@ -143,26 +155,27 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
                 }
             }
             Spacer(Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Pill("播放", Glyphs.Play, prominent = true) { album?.let { Playback.play(it.tracks) } }
-                Pill("抽一张", Icons.Rounded.Casino) {
-                    if (albums.size < 2) return@Pill
+            val playingHere = album != null && album.id == Playback.current?.albumId && Playback.isPlaying
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlyphButton(Icons.Rounded.Casino, size = 22, tint = Palette.secondary, enabled = albums.size > 1, description = "抽一张唱片") {
                     var target = albums.indices.random()
                     while (target == pager.currentPage) target = albums.indices.random()
                     scope.launch {
                         flipped = null
-                        pager.animateScrollToPage(target, animationSpec = tween(1100, easing = FastOutSlowInEasing))
-                        val id = albums[target].id
-                        lifted = id
-                        delay(520)
-                        lifted = null
-                        if (Prefs.coverFlowFlip.value) {
-                            delay(160)
-                            flipped = id
-                        }
+                        val far = abs(target - pager.currentPage)
+                        pager.animateScrollToPage(target, animationSpec = tween((1100 + far * 40).coerceAtMost(2600), easing = FastOutSlowInEasing))
+                        if (albums[target].id != Playback.current?.albumId || !Playback.isPlaying) Playback.play(albums[target].tracks)
                     }
                 }
+                Pill(if (playingHere) "暂停" else "播放", if (playingHere) Glyphs.Pause else Glyphs.Play, prominent = true) { album?.let { press(it) } }
+                Pill("查看专辑") { album?.let { nav.open(Screen.AlbumPage(it.id)) } }
+                GlyphButton(Icons.Rounded.Flip, size = 22, tint = Palette.secondary, description = if (flipped != null) "翻回正面" else "翻到背面") {
+                    flipped = if (flipped != null) null else album?.id
+                }
             }
+            // The line being sung, when the song is from this album.
+            Text(if (album?.id == Playback.current?.albumId) Playback.line else "", color = Palette.text.copy(alpha = 0.92f), fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 18.dp, start = 32.dp, end = 32.dp))
             Spacer(Modifier.weight(1f))
             Spacer(Modifier.height(110.dp))
         }
@@ -171,11 +184,11 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
 
 /** A cover with its back: the songs of the album, tap one to play from there. */
 @Composable
-private fun FlipCard(album: Album, flipped: Boolean, onTap: () -> Unit, onLong: () -> Unit) {
+private fun FlipCard(modifier: Modifier, album: Album, flipped: Boolean, onTap: () -> Unit, onLong: () -> Unit) {
     val turn by animateFloatAsState(if (flipped) 180f else 0f, tween(560, easing = FastOutSlowInEasing), label = "flip")
     val density = LocalDensity.current
     Box(
-        Modifier
+        modifier
             .fillMaxSize()
             .graphicsLayer { rotationY = turn; cameraDistance = 18f * density.density }
             .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap, onLongClick = onLong),

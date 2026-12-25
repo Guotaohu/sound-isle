@@ -46,7 +46,13 @@ object LyricsStore {
                 }
             }.getOrNull()?.let { return@withContext it }
         }
-        if (!track.isCuePart) embedded(track)?.let { return@withContext it }
+        if (!track.isCuePart) {
+            // MP3 files name the language too: "lyrics-chi".
+            Codecs.probe(app, Uri.parse(track.uri))?.tags?.entries
+                ?.firstOrNull { Regex("^(un)?(synced)?lyrics.*").matches(it.key) && it.value.isNotBlank() }
+                ?.let { found -> Lyrics.parse(found.value, "内嵌歌词")?.let { return@withContext it } }
+            embedded(track)?.let { return@withContext it }
+        }
         null
     }
 
@@ -80,10 +86,26 @@ object LyricsStore {
         }
     }
 
+    /** How much later (or, below zero, earlier) a song's lyrics are shown, in seconds. */
+    fun offset(id: String): Double = runCatching { File(dir, "$id.offset").takeIf { it.exists() }?.readText()?.toDouble() }.getOrNull() ?: 0.0
+
+    fun setOffset(id: String, value: Double) {
+        val f = File(dir, "$id.offset")
+        runCatching { if (value == 0.0) f.delete() else f.writeText(value.toString()) }
+    }
+
+    /** A lyrics file picked by hand. */
+    fun read(uri: Uri): Lyrics? = runCatching {
+        app.contentResolver.openInputStream(uri)?.use { stream ->
+            stream.readBytes().takeIf { it.size <= 4 * 1024 * 1024 }?.let { Lyrics.parse(CueSheet.decode(it), "导入的歌词") }
+        }
+    }.getOrNull()
+
     /** Forget lyrics kept for this song (so the .lrc or a new search is used again). */
     fun forget(id: String) {
         file(id).delete()
         missFile(id).delete()
+        setOffset(id, 0.0)
     }
 
     /** LYRICS / UNSYNCEDLYRICS in FLAC and Ogg, USLT in MP3, ©lyr in M4A. */

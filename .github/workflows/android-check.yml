@@ -27,6 +27,19 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
+      - name: Audio decoder (FFmpeg), kept between builds
+        id: decoder
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/app/src/main/jniLibs
+            android/native/build/*.tar.xz
+          key: android-decoder-${{ hashFiles('android/native/**') }}
+
+      - name: Build the audio decoder
+        if: steps.decoder.outputs.cache-hit != 'true'
+        run: bash android/native/build.sh
+
       - name: Build the APK
         working-directory: android
         run: gradle --no-daemon assembleRelease

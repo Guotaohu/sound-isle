@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import com.guotaohu.soundisle.Prefs
 import com.guotaohu.soundisle.net.MusicServices
+import com.guotaohu.soundisle.net.WikiProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +62,7 @@ data class ScanState(val files: Int)
  * Kept as JSON in the app's own storage; the music files themselves are never moved or changed.
  */
 object Library {
+    private const val VERSION = 2
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val diskLock = Mutex()
@@ -85,7 +87,16 @@ object Library {
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
-    val snapshot: StateFlow<LibrarySnapshot> = combine(_tracks, _years, _covers, _photos) { t, y, c, p -> LibrarySnapshot(t, y, c, p) }
+    /** Songs taken out of the library; their files stay. */
+    private val _hidden = MutableStateFlow<Set<String>>(emptySet())
+    val hidden: StateFlow<Set<String>> = _hidden.asStateFlow()
+    /** Encyclopedia texts picked for albums ("album:…") and singers ("artist:…"). */
+    private val _profiles = MutableStateFlow<Map<String, WikiProfile>>(emptyMap())
+    val profiles: StateFlow<Map<String, WikiProfile>> = _profiles.asStateFlow()
+
+    val snapshot: StateFlow<LibrarySnapshot> = combine(_tracks, _years, _covers, _photos, _hidden) { t, y, c, p, h ->
+        LibrarySnapshot(if (h.isEmpty()) t else t.filter { it.id !in h }, y, c, p)
+    }
         .stateIn(scope, SharingStarted.Eagerly, LibrarySnapshot.empty)
 
     private val libraryFile get() = File(app.filesDir, "library.json")
@@ -147,6 +158,32 @@ object Library {
     fun toggleFavorite(id: String) {
         _favorites.value = if (id in _favorites.value) _favorites.value - id else _favorites.value + id
         scope.launch { saveExtras() }
+    }
+
+    // MARK: Taken out by hand, and encyclopedia texts
+
+    fun hide(id: String) {
+        _hidden.value = _hidden.value + id
+        scope.launch { saveExtras() }
+    }
+
+    fun showHidden() {
+        _hidden.value = emptySet()
+        scope.launch { saveExtras() }
+    }
+
+    fun setProfile(key: String, profile: WikiProfile?) {
+        _profiles.value = if (profile == null) _profiles.value - key else _profiles.value + (key to profile)
+        scope.launch { saveExtras() }
+    }
+
+    /** A song opened from another app (「用声屿打开」); not added to the library. */
+    suspend fun openFile(uri: Uri): Track = withContext(Dispatchers.IO) {
+        val name = runCatching {
+            app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "音乐"
+        Scanner(app) {}.single(uri, name)
     }
 
     // MARK: Album years
@@ -250,12 +287,13 @@ object Library {
                 _folders.value = o.optJSONArray("folders")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
                 val tracks = o.optJSONArray("tracks")
                 _tracks.value = tracks?.let { a -> (0 until a.length()).map { Track.fromJson(a.getJSONObject(it)) } } ?: emptyList()
-                val meta = o.optJSONObject("meta")
+                // Read again after an update that reads more from the files.
+                val meta = o.optJSONObject("meta").takeIf { o.optInt("version") == VERSION }
                 if (meta != null) {
                     val map = HashMap<String, CachedMeta>()
                     for (key in meta.keys()) {
                         val m = meta.getJSONObject(key)
-                        map[key] = CachedMeta(m.getString("stamp"), Track.fromJson(m.getJSONObject("t")))
+                        map[key] = CachedMeta(m.getString("stamp"), Track.fromJson(m.getJSONObject("t")), m.optStringOrNull("sheet"))
                     }
                     cache = map
                 }
@@ -265,6 +303,12 @@ object Library {
             if (extrasFile.exists()) {
                 val o = JSONObject(extrasFile.readText())
                 _favorites.value = o.optJSONArray("favorites")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
+                _hidden.value = o.optJSONArray("hidden")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
+                o.optJSONObject("profiles")?.let { p ->
+                    _profiles.value = p.keys().asSequence().associateWith { k ->
+                        p.getJSONObject(k).let { WikiProfile(it.getString("title"), it.getString("extract"), it.getString("link")) }
+                    }
+                }
                 val years = o.optJSONObject("years")
                 if (years != null) _years.value = years.keys().asSequence().associateWith { years.getInt(it) }
                 o.optJSONObject("covers")?.let { c -> _covers.value = c.keys().asSequence().associateWith { c.getString(it) }.filterValues { it.isEmpty() || File(it).exists() } }
@@ -276,10 +320,11 @@ object Library {
     private suspend fun save() = diskLock.withLock {
         withContext(Dispatchers.IO) {
             val o = JSONObject()
+            o.put("version", VERSION)
             o.put("folders", JSONArray(_folders.value))
             o.put("tracks", JSONArray().apply { _tracks.value.forEach { put(it.toJson()) } })
             val meta = JSONObject()
-            cache.forEach { (key, value) -> meta.put(key, JSONObject().put("stamp", value.stamp).put("t", value.track.toJson())) }
+            cache.forEach { (key, value) -> meta.put(key, JSONObject().put("stamp", value.stamp).put("t", value.track.toJson()).apply { value.sheet?.let { put("sheet", it) } }) }
             o.put("meta", meta)
             write(libraryFile, o.toString())
         }
@@ -289,6 +334,10 @@ object Library {
         withContext(Dispatchers.IO) {
             val o = JSONObject()
             o.put("favorites", JSONArray(_favorites.value.toList()))
+            o.put("hidden", JSONArray(_hidden.value.toList()))
+            o.put("profiles", JSONObject().apply {
+                _profiles.value.forEach { (k, p) -> put(k, JSONObject().put("title", p.title).put("extract", p.extract).put("link", p.link)) }
+            })
             o.put("years", JSONObject(_years.value as Map<*, *>))
             o.put("covers", JSONObject(_covers.value as Map<*, *>))
             o.put("photos", JSONObject(_photos.value as Map<*, *>))

@@ -1,5 +1,7 @@
 package com.guotaohu.soundisle.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -26,10 +28,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -43,6 +44,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -65,20 +67,23 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -88,17 +93,21 @@ import androidx.compose.ui.unit.sp
 import com.guotaohu.soundisle.Prefs
 import com.guotaohu.soundisle.core.Lyrics
 import com.guotaohu.soundisle.core.clock
+import com.guotaohu.soundisle.library.LyricsStore
 import com.guotaohu.soundisle.library.Track
 import com.guotaohu.soundisle.net.LyricCandidate
 import com.guotaohu.soundisle.net.MusicServices
 import com.guotaohu.soundisle.playback.LyricsStatus
 import com.guotaohu.soundisle.playback.Playback
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The background of 正在播放 and 沉浸歌词: soft colour fields from the cover on a dark ground.
@@ -170,6 +179,16 @@ fun LyricsPane(modifier: Modifier, fontSize: Float, immersive: Boolean = false) 
     val track = Playback.current ?: return
     val lyrics = Playback.lyrics
     var searching by remember { mutableStateOf(false) }
+    var timing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val found = withContext(Dispatchers.IO) { LyricsStore.read(uri) }
+            if (found != null) Playback.useLyrics(track, found) else Playback.notice = "这个文件里没有歌词。"
+        }
+    }
+    // .lrc has no type of its own on many phones, so every file can be picked.
+    val import = { picker.launch(arrayOf("*/*")) }
     Box(modifier.fillMaxWidth()) {
         when {
             lyrics == null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -183,6 +202,8 @@ fun LyricsPane(modifier: Modifier, fontSize: Float, immersive: Boolean = false) 
                         Text("没有找到歌词", color = Palette.secondary, fontSize = 16.sp)
                         Spacer(Modifier.height(14.dp))
                         Pill("搜索歌词", Icons.Rounded.Search) { searching = true }
+                        Spacer(Modifier.height(10.dp))
+                        Pill("导入歌词文件") { import() }
                     }
                     else -> Unit
                 }
@@ -196,20 +217,23 @@ fun LyricsPane(modifier: Modifier, fontSize: Float, immersive: Boolean = false) 
             else -> SyncedLyrics(lyrics, fontSize, immersive)
         }
         if (lyrics != null || Playback.lyricsStatus == LyricsStatus.Missing) {
-            LyricsMenu(lyrics, Modifier.align(Alignment.TopEnd), onSearch = { searching = true })
+            LyricsMenu(lyrics, Modifier.align(Alignment.TopEnd), onSearch = { searching = true }, onImport = import, onTiming = { timing = true })
         }
     }
     if (searching) LyricsSearchDialog(track) { searching = false }
+    if (timing) LyricTimingSheet { timing = false }
 }
 
 @Composable
-private fun LyricsMenu(lyrics: Lyrics?, modifier: Modifier, onSearch: () -> Unit) {
+private fun LyricsMenu(lyrics: Lyrics?, modifier: Modifier, onSearch: () -> Unit, onImport: () -> Unit, onTiming: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         GlyphButton(Icons.Rounded.MoreHoriz, size = 20, tint = Palette.tertiary, description = "歌词选项") { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             lyrics?.let { DropdownMenuItem(text = { Text("来源：${it.source}", color = Palette.secondary) }, onClick = { open = false }) }
             DropdownMenuItem(text = { Text("搜索其他歌词") }, onClick = { open = false; onSearch() })
+            DropdownMenuItem(text = { Text("导入歌词文件") }, onClick = { open = false; onImport() })
+            if (lyrics?.synced == true) DropdownMenuItem(text = { Text("调整歌词时间") }, onClick = { open = false; onTiming() })
             DropdownMenuItem(text = { Text("重新自动查找") }, onClick = { open = false; Playback.retryLyrics() })
             Playback.current?.let { t ->
                 DropdownMenuItem(text = { Text("清除已保存的歌词") }, onClick = { open = false; Playback.clearLyrics(t) })
@@ -221,9 +245,12 @@ private fun LyricsMenu(lyrics: Lyrics?, modifier: Modifier, onSearch: () -> Unit
 @Composable
 private fun SyncedLyrics(lyrics: Lyrics, fontSize: Float, immersive: Boolean) {
     val position by rememberPosition(everyFrame = true)
-    val current = lyrics.index(position / 1000.0) ?: -1
+    val offset = Playback.lyricOffset
+    val current = lyrics.index(position / 1000.0 - offset) ?: -1
     val state = rememberLazyListState()
     var lastTouch by remember { mutableLongStateOf(0L) }
+    /** The person has scrolled away from the line being sung. */
+    var away by remember { mutableStateOf(false) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val top = maxHeight * (if (immersive) 0.36f else 0.28f)
@@ -243,8 +270,16 @@ private fun SyncedLyrics(lyrics: Lyrics, fontSize: Float, immersive: Boolean) {
                 }
                 .pointerInput(Unit) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    lastTouch = System.currentTimeMillis()
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // A tap picks a line; only a real scroll leaves the song.
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val moved = event.changes.any { abs(it.position.y - down.position.y) > viewConfiguration.touchSlop }
+                        if (moved) {
+                            away = true
+                            lastTouch = System.currentTimeMillis()
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
             },
         ) {
@@ -262,26 +297,30 @@ private fun SyncedLyrics(lyrics: Lyrics, fontSize: Float, immersive: Boolean) {
                         .fillMaxWidth()
                         .graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, 0.5f) }
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                            Playback.seek((line.time * 1000).toLong())
+                            Playback.seek(((line.time + offset) * 1000).toLong())
                             if (!Playback.isPlaying) Playback.toggle()
-                            lastTouch = 0L
+                            away = false
                         }
                         .padding(vertical = (fontSize * 0.42f).dp),
                 )
             }
         }
+        androidx.compose.animation.AnimatedVisibility(away, Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp), enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xE6242120))) {
+                Pill("回到当前歌词", Icons.Rounded.KeyboardArrowDown) { away = false }
+            }
+        }
     }
 
+    // Left alone for a while: back to the song.
+    LaunchedEffect(away, lastTouch) { if (away) { delay(8000); away = false } }
+
     // Glide to the line being sung, unless the person is looking around in the lyrics.
-    LaunchedEffect(current, lyrics) {
+    LaunchedEffect(current, lyrics, away) {
+        if (away) return@LaunchedEffect
         if (current < 0) {
             state.scrollToItem(0)
             return@LaunchedEffect
-        }
-        val idle = System.currentTimeMillis() - lastTouch
-        if (idle < 3000) {
-            delay(3000 - idle)
-            if (state.isScrollInProgress) return@LaunchedEffect
         }
         val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == current }
         if (info != null) state.animateScrollBy(info.offset.toFloat(), tween(650, easing = FastOutSlowInEasing))
@@ -397,7 +436,15 @@ fun ImmersiveLyrics(onClose: () -> Unit) {
                 }
                 GlyphButton(Icons.Rounded.Close, size = 22, tint = Palette.secondary, description = "退出沉浸歌词") { onClose() }
             }
-            LyricsPane(Modifier.weight(1f), Prefs.immersiveLyricSize.floatValue, immersive = true)
+            // An unfolded phone or a tablet: the cover beside the lyrics, as on the Mac.
+            val wide = LocalConfiguration.current.screenWidthDp >= 600
+            Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (wide) {
+                    Cover(track.artwork, Modifier.fillMaxWidth(0.4f), radius = 20.dp)
+                    Spacer(Modifier.width(32.dp))
+                }
+                LyricsPane(Modifier.weight(1f), Prefs.immersiveLyricSize.floatValue, immersive = true)
+            }
             AnimatedVisibility(visible = controls, enter = fadeIn(tween(260)), exit = fadeOut(tween(400))) {
                 Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ProgressBar(light = true)

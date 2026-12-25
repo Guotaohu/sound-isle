@@ -95,7 +95,11 @@ fun AlbumScreen(id: String, nav: Nav) {
                         Pill("播放", Glyphs.Play, prominent = true) { Playback.play(songs) }
                         Pill("随机播放", Icons.Rounded.Shuffle) { Playback.play(songs, shuffled = true) }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(18.dp))
+                }
+                Box(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp)) {
+                    ProfileCard("album:$id", "专辑", album.name + " " + album.artist,
+                        listOfNotNull(songs.firstNotNullOfOrNull { it.genre }, songs.firstNotNullOfOrNull { it.label }).joinToString(" · "))
                 }
             }
             var lastDisc: Int? = null
@@ -148,6 +152,7 @@ fun ArtistScreen(id: String, nav: Nav) {
                     Pill("播放", Glyphs.Play, prominent = true) { Playback.play(songs) }
                     Pill("随机播放", Icons.Rounded.Shuffle) { Playback.play(songs, shuffled = true) }
                 }
+                Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { ProfileCard("artist:$id", "歌手", artist.name) }
             }
             if (albums.isNotEmpty()) {
                 item { SectionTitle("专辑") }

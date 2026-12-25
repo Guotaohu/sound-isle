@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import com.guotaohu.soundisle.core.CueSheet
+import com.guotaohu.soundisle.core.TagText
 import com.guotaohu.soundisle.core.TextKeys
 import com.guotaohu.soundisle.core.UNKNOWN_ALBUM
 import com.guotaohu.soundisle.core.UNKNOWN_ARTIST
@@ -20,7 +21,11 @@ import java.io.File
 import java.security.MessageDigest
 
 /** What was read from one audio file last time, so unchanged files are not opened again. */
-data class CachedMeta(val stamp: String, val track: Track)
+data class CachedMeta(
+    val stamp: String, val track: Track,
+    /** The CUE sheet inside the file, for whole albums. */
+    val sheet: String? = null,
+)
 
 /**
  * Walks the folders the person picked (Storage Access Framework) and turns them into songs.
@@ -34,8 +39,8 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
     }
 
     companion object {
-        val AUDIO = setOf("mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav")
-        private val COVER_NAMES = listOf("cover", "folder", "front", "album", "albumart")
+        val AUDIO = setOf("mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav",
+            "m4b", "alac", "ape", "wma", "asf", "wv", "aiff", "aif", "aifc", "caf")
         private val IMAGE = setOf("jpg", "jpeg", "png", "webp")
 
         fun id(uri: String, startMs: Long?): String {
@@ -98,21 +103,24 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
         val audio = files.filter { it.ext in AUDIO }
         if (audio.isEmpty()) return@coroutineScope emptyList()
         val lyrics = files.filter { it.ext == "lrc" }
-        val cover = files.filter { it.ext in IMAGE && COVER_NAMES.any { n -> it.stem.equals(n, ignoreCase = true) } }
-            .minByOrNull { COVER_NAMES.indexOfFirst { n -> it.stem.equals(n, ignoreCase = true) } }
+        val pictures = files.filter { it.ext in IMAGE }
+        val stems = audio.map { it.stem.trim().lowercase() }.toSet()
+        val cover = pictures.map { it to TagText.coverScore(it.stem, stems, pictures.size == 1) }
+            .filter { it.second > 0 }.maxByOrNull { it.second }?.first
 
         // Read every audio file (or take it from the cache), four at a time.
-        val bases = audio.map { entry ->
+        val metas = audio.map { entry ->
             async {
                 gate.withPermit {
                     val cached = cache[entry.uri.toString()]
-                    val base = if (cached != null && cached.stamp == entry.stamp) cached.track else read(entry)
-                    synchronized(newCache) { newCache[entry.uri.toString()] = CachedMeta(entry.stamp, base) }
+                    val meta = if (cached != null && cached.stamp == entry.stamp) cached else read(entry)
+                    synchronized(newCache) { newCache[entry.uri.toString()] = meta }
                     synchronized(this@Scanner) { found += 1; onProgress(found) }
-                    entry to base
+                    entry to meta
                 }
             }
         }.awaitAll().toMap()
+        val bases = metas.mapValues { it.value.track }
 
         val result = mutableListOf<Track>()
         val consumed = mutableSetOf<Uri>()
@@ -129,34 +137,20 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
                 consumed += target.uri
                 val disc = sheet.disc ?: CueSheet.discNumber(cueEntry.stem) ?: CueSheet.discNumber(folderName)
                     ?: if (sheet.files.size > 1) index + 1 else null
-                for (song in sheet.songs(file)) {
-                    val startMs = (song.start * 1000).toLong()
-                    val endMs = song.end?.let { (it * 1000).toLong() }
-                    val title = song.title ?: "第 ${song.number} 首"
-                    val folded = TextKeys.folded(title)
-                    val lrc = lyrics.firstOrNull { folded.isNotEmpty() && TextKeys.folded(it.stem).contains(folded) }
-                    result += base.copy(
-                        id = id(target.uri.toString(), startMs),
-                        title = title,
-                        artist = song.performer ?: sheet.performer ?: base.artist,
-                        album = sheet.title ?: base.album,
-                        albumArtist = sheet.performer ?: song.performer ?: base.albumArtist,
-                        trackNumber = song.number,
-                        disc = disc ?: base.disc,
-                        year = sheet.date ?: base.year,
-                        genre = sheet.genre ?: base.genre,
-                        startMs = startMs,
-                        endMs = endMs,
-                        durationMs = maxOf(0L, (endMs ?: base.durationMs) - startMs),
-                        lrcUri = lrc?.uri?.toString(),
-                    )
-                }
+                result += split(sheet, file, base, disc, lyrics)
             }
         }
 
         for (entry in audio) {
             if (entry.uri in consumed) continue
             val base = bases[entry] ?: continue
+            // A long file may carry its own CUE sheet inside.
+            val inside = metas[entry]?.sheet?.let { CueSheet.parse(it) }
+            if (inside != null && inside.files[0].entries.size > 1) {
+                val disc = inside.disc ?: CueSheet.discNumber(entry.stem) ?: CueSheet.discNumber(folderName)
+                result += split(inside, inside.files[0], base, disc, lyrics)
+                continue
+            }
             val lrc = lyrics.firstOrNull { it.stem.equals(entry.stem, ignoreCase = true) }
                 ?: lyrics.firstOrNull { TextKeys.folded(it.stem) == TextKeys.folded(entry.stem) }
             result += base.copy(lrcUri = lrc?.uri?.toString())
@@ -168,6 +162,31 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
             songs.map { it.copy(artwork = art) }
         }
     }
+
+    /** The songs of one whole-album file. */
+    private fun split(sheet: CueSheet, file: CueSheet.File, base: Track, disc: Int?, lyrics: List<Entry>): List<Track> =
+        sheet.songs(file).map { song ->
+            val startMs = (song.start * 1000).toLong()
+            val endMs = song.end?.let { (it * 1000).toLong() }
+            val title = song.title ?: "第 ${song.number} 首"
+            val folded = TextKeys.folded(title)
+            val lrc = lyrics.firstOrNull { folded.isNotEmpty() && TextKeys.folded(it.stem).contains(folded) }
+            base.copy(
+                id = id(base.uri, startMs),
+                title = title,
+                artist = song.performer ?: sheet.performer ?: base.artist,
+                album = sheet.title ?: base.album,
+                albumArtist = sheet.performer ?: song.performer ?: base.albumArtist,
+                trackNumber = song.number,
+                disc = disc ?: base.disc,
+                year = sheet.date ?: base.year,
+                genre = sheet.genre ?: base.genre,
+                startMs = startMs,
+                endMs = endMs,
+                durationMs = maxOf(0L, (endMs ?: base.durationMs) - startMs),
+                lrcUri = lrc?.uri?.toString(),
+            )
+        }
 
     /** The audio file a FILE line means; rips often say "album.wav" while the file is now "album.flac". */
     private fun audioFor(name: String, cue: Entry, audio: List<Entry>, onlyFile: Boolean): Entry? {
@@ -182,16 +201,55 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
         return null
     }
 
-    private fun read(entry: Entry): Track {
+    private fun read(entry: Entry): CachedMeta {
+        val found = Codecs.probe(context, entry.uri)?.let { describe(entry, it) } ?: readWithSystem(entry)
+        return found.copy(stamp = entry.stamp)
+    }
+
+    /** A song opened from another app: it plays without becoming part of the library. */
+    fun single(uri: Uri, name: String): Track {
+        val entry = Entry(uri, name, 0, 0)
+        val track = read(entry).track
+        return track.copy(artwork = artwork(track, track.albumId, null, listOf(entry), mapOf(entry to track)))
+    }
+
+    /** "陈奕迅 - 十年.ape" without tags still says who sings what. */
+    private fun named(entry: Entry): Pair<String?, String> {
+        val dash = entry.stem.indexOf(" - ")
+        return if (dash > 0) entry.stem.substring(0, dash).trim() to entry.stem.substring(dash + 3).trim() else null to entry.stem
+    }
+
+    private fun describe(entry: Entry, probe: Probe): CachedMeta {
+        fun tag(vararg names: String) = names.firstNotNullOfOrNull { TagText.clean(probe.tags[it]) }
+        val uri = entry.uri.toString()
+        val (singer, name) = named(entry)
+        val artist = tag("artist", "author") ?: singer ?: UNKNOWN_ARTIST
+        val track = Track(
+            id = id(uri, null), uri = uri, fileName = entry.name,
+            title = tag("title") ?: name, artist = artist, album = tag("album") ?: UNKNOWN_ALBUM,
+            albumArtist = tag("album_artist", "albumartist", "album artist") ?: artist,
+            durationMs = probe.durationMs,
+            trackNumber = TagText.number(tag("track", "tracknumber")), disc = TagText.number(tag("disc", "discnumber")),
+            year = tag("date", "year"), genre = tag("genre"), format = entry.ext.uppercase(),
+            sampleRate = probe.sampleRate.takeIf { it > 0 }, bitRate = probe.bitRate.takeIf { it > 0 },
+            added = entry.modified.takeIf { it > 0 } ?: System.currentTimeMillis(),
+            codec = probe.codec, channels = probe.channels.takeIf { it > 0 }, bits = probe.bits.takeIf { it > 0 },
+            label = tag("label", "publisher", "organization"),
+        )
+        return CachedMeta(entry.stamp, track, probe.tags["cuesheet"]?.takeIf { probe.durationMs > 600_000 })
+    }
+
+    /** Files the decoder can't read: what Android's own reader says. */
+    private fun readWithSystem(entry: Entry): CachedMeta {
         val uri = entry.uri.toString()
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, entry.uri)
-            fun key(k: Int) = runCatching { retriever.extractMetadata(k) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            fun key(k: Int) = runCatching { retriever.extractMetadata(k) }.getOrNull().let { TagText.clean(it) }
             val artist = key(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: UNKNOWN_ARTIST
             val year = key(MediaMetadataRetriever.METADATA_KEY_YEAR)
                 ?: key(MediaMetadataRetriever.METADATA_KEY_DATE)?.take(4)?.takeIf { it.all(Char::isDigit) }
-            return Track(
+            return CachedMeta(entry.stamp, Track(
                 id = id(uri, null), uri = uri, fileName = entry.name,
                 title = key(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: entry.stem,
                 artist = artist,
@@ -206,10 +264,10 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
                 sampleRate = if (Build.VERSION.SDK_INT >= 31) key(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull() else null,
                 bitRate = key(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull(),
                 added = entry.modified.takeIf { it > 0 } ?: System.currentTimeMillis(),
-            )
+            ))
         } catch (_: Exception) {
-            return Track(id = id(uri, null), uri = uri, fileName = entry.name, title = entry.stem, artist = UNKNOWN_ARTIST,
-                album = UNKNOWN_ALBUM, albumArtist = UNKNOWN_ARTIST, durationMs = 0, format = entry.ext.uppercase())
+            return CachedMeta(entry.stamp, Track(id = id(uri, null), uri = uri, fileName = entry.name, title = entry.stem, artist = UNKNOWN_ARTIST,
+                album = UNKNOWN_ALBUM, albumArtist = UNKNOWN_ARTIST, durationMs = 0, format = entry.ext.uppercase()))
         } finally {
             runCatching { retriever.release() }
         }
@@ -220,7 +278,7 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
         val key = id(first.uri.substringBeforeLast('/') + "\u001F" + albumKey, null) + "-" + (cover?.stamp ?: source.stamp).hashCode().toUInt()
         val file = File(artDir, "$key.jpg")
         if (file.exists()) return file.absolutePath
-        val bytes = embeddedPicture(source.uri) ?: cover?.let {
+        val bytes = Codecs.cover(context, source.uri) ?: embeddedPicture(source.uri) ?: cover?.let {
             runCatching { context.contentResolver.openInputStream(it.uri)?.use { s -> s.readBytes() } }.getOrNull()
         } ?: return null
         return if (save(bytes, file)) file.absolutePath else null

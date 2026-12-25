@@ -78,6 +78,11 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
                 Action(if (scan != null) "正在读取… ${scan!!.files} 个文件" else "重新读取音乐文件夹", Icons.Rounded.Refresh) {
                     if (scan == null) Library.rescan()
                 }
+                val hidden by Library.hidden.collectAsState()
+                if (hidden.isNotEmpty()) {
+                    Line()
+                    Action("找回移出的 ${hidden.size} 首歌曲", null) { Library.showHidden() }
+                }
                 Note("${snapshot.tracks.size} 首歌曲 · ${snapshot.albums.size} 张专辑 · ${snapshot.artists.size} 位歌手。音乐文件不会被移动或修改，声屿只记住它们的位置。")
             }
             Group("播放") {
@@ -95,7 +100,9 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
                 Line()
                 Toggle("暂停时画面沉下去", "pauseDim", Prefs.pauseDim, "暂停后背景慢慢变暗、颜色变淡、流动放慢")
                 Line()
-                Toggle("封面流点按翻到背面", "coverFlowFlip", Prefs.coverFlowFlip, "关掉后点按封面直接打开专辑")
+                Toggle("唱片转动有惯性", "discInertia", Prefs.discInertia, "封面流里的唱片，暂停时慢慢停下，播放时慢慢转起来")
+                Line()
+                Toggle("轻微振动", "haptics", Prefs.haptics, "翻动封面流、调整播放队列时")
             }
             Group("联网") {
                 Toggle("自动搜索歌词", "autoLyrics", Prefs.autoLyrics, "没有歌词的歌，播放时自动从 LRCLIB 和网易云音乐查找并配上；配错了可以在歌词页重新搜索") {
@@ -128,6 +135,7 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
                     is UpdateState.Downloading, is UpdateState.Ready -> Action("查看更新进度", null) { Updater.showing = true }
                     else -> Unit
                 }
+                Note("音频解码使用 FFmpeg（LGPL 2.1+）")
             }
             Spacer(Modifier.height(140.dp))
         }

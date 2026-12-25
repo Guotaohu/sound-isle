@@ -2,13 +2,18 @@ package com.guotaohu.soundisle.ui
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -26,7 +31,27 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         askForNotifications()
+        if (savedInstanceState == null) follow(intent)
         setContent { SoundIsleTheme { AppRoot() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        follow(intent)
+    }
+
+    private fun follow(intent: Intent?) {
+        val open = intent?.getStringExtra(OPEN)
+        val file = intent?.data?.takeIf { intent.action == Intent.ACTION_VIEW && it.scheme == "content" }
+        if (open != null || file != null) wanted = Wanted(open, file)
+    }
+
+    /** What the app was opened for: "shuffle", "favorites", "search" or "player", or a music file. */
+    class Wanted(val open: String?, val file: Uri?)
+
+    companion object {
+        const val OPEN = "open"
+        var wanted by mutableStateOf<Wanted?>(null)
     }
 
     /** Connecting to the playback service keeps its notification and lock screen controls in step. */

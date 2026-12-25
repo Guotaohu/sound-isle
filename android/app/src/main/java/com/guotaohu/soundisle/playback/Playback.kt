@@ -13,12 +13,18 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import com.guotaohu.soundisle.Prefs
 import com.guotaohu.soundisle.core.Lyrics
+import com.guotaohu.soundisle.library.Codecs
 import com.guotaohu.soundisle.library.Library
 import com.guotaohu.soundisle.library.LyricsStore
 import com.guotaohu.soundisle.library.Track
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -58,7 +64,27 @@ object Playback {
         private set
     var lyricsStatus by mutableStateOf(LyricsStatus.Idle)
         private set
+    /** How much later this song's lyrics are shown, in seconds. */
+    var lyricOffset by mutableStateOf(0.0)
+        private set
+    /** The line being sung, for the home screen widget and the cover flow. */
+    var line by mutableStateOf("")
+        private set
+    /** Counts changes of the play order that don't change the queue itself. */
+    var orderTurn by mutableIntStateOf(0)
+        private set
+    /** The current song is being decoded and will start in a moment. */
+    var preparing by mutableStateOf(false)
+        private set
     var problem by mutableStateOf<String?>(null)
+    /** A short confirmation, like 已添加到播放队列. */
+    var notice by mutableStateOf<String?>(null)
+
+    private lateinit var decoded: Decoded
+    /** Songs Android refused to play, which are decoded from then on. */
+    private val refused = HashSet<String>()
+    /** Done once the last session is back (or there is none). */
+    val restored = CompletableDeferred<Unit>()
 
     val current: Track? get() = queue.getOrNull(index)
 
@@ -66,7 +92,9 @@ object Playback {
         if (initialized) return
         initialized = true
         app = context.applicationContext
+        decoded = Decoded(app)
         player = ExoPlayer.Builder(app)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(ResolvingDataSource.Factory(DefaultDataSource.Factory(app), decoded)))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 true,
@@ -82,11 +110,23 @@ object Playback {
             }
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                updateWidget()
                 if (!playing) saveSession()
             }
-            override fun onShuffleModeEnabledChanged(enabled: Boolean) { shuffle = enabled }
+            override fun onShuffleModeEnabledChanged(enabled: Boolean) { shuffle = enabled; orderTurn++ }
             override fun onRepeatModeChanged(mode: Int) { repeatMode = mode }
             override fun onPlayerError(error: PlaybackException) {
+                val track = current
+                if (track != null && !decodes(track) && Codecs.ready) {
+                    // Android can't play it (a rare codec, a damaged header…): decode it like the Mac app does.
+                    refused += track.uri
+                    val at = player.currentMediaItemIndex
+                    val position = player.currentPosition
+                    player.replaceMediaItem(at, item(track))
+                    player.seekTo(at, position)
+                    player.prepare()
+                    return
+                }
                 problem = "这首歌无法播放（${current?.format ?: "未知格式"}），已跳过。"
                 if (player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
@@ -95,6 +135,7 @@ object Playback {
                 }
             }
         })
+        scope.launch { Library.favorites.collect { updateWidget() } }
         // Covers and photos found online later reach songs already in the queue.
         scope.launch {
             Library.snapshot.collect { snap ->
@@ -103,9 +144,17 @@ object Playback {
                 if (updated != queue) {
                     updated.forEach { known[it.id] = it }
                     queue = updated
+                    updateWidget()
                 }
             }
         }
+        scope.launch {
+            while (isActive) {
+                delay(200)
+                if (isPlaying) sing()
+            }
+        }
+        scope.launch { decoded.working.collect { preparing = it != null && it == current?.id } }
         scope.launch {
             while (isActive) {
                 delay(5000)
@@ -123,9 +172,11 @@ object Playback {
         if (current?.id != oldId || (current != null && lyricsStatus == LyricsStatus.Idle)) loadLyrics()
     }
 
+    private fun decodes(t: Track) = Codecs.ready && (t.needsDecoding || t.uri in refused)
+
     private fun item(t: Track): MediaItem {
         known[t.id] = t
-        val builder = MediaItem.Builder().setMediaId(t.id).setUri(t.uri)
+        val builder = MediaItem.Builder().setMediaId(t.id).setUri(if (decodes(t)) decoded.address(t) else Uri.parse(t.uri))
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album).setAlbumArtist(t.albumArtist)
@@ -133,7 +184,7 @@ object Playback {
                     .setArtworkUri(t.artwork?.let { Uri.fromFile(File(it)) })
                     .build(),
             )
-        if (t.startMs != null) {
+        if (t.startMs != null && !decodes(t)) {
             builder.setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder()
                     .setStartPositionMs(t.startMs)
@@ -180,23 +231,74 @@ object Playback {
         }
     }
 
-    fun playNext(track: Track) {
-        if (player.mediaItemCount == 0) return play(listOf(track))
-        player.addMediaItem(player.currentMediaItemIndex + 1, item(track))
+    fun playNext(tracks: List<Track>) = insert(tracks, last = false)
+
+    fun addToQueue(tracks: List<Track>) = insert(tracks, last = true)
+
+    private fun insert(tracks: List<Track>, last: Boolean) {
+        if (player.mediaItemCount == 0) return play(tracks)
+        val songs = tracks.filter { it.id != current?.id }
+        if (songs.isEmpty()) return
+        // A song waits in the queue only once: asking again moves it.
+        val wanted = songs.map { it.id }.toSet()
+        for (i in player.mediaItemCount - 1 downTo 0) {
+            if (i != player.currentMediaItemIndex && player.getMediaItemAt(i).mediaId in wanted) player.removeMediaItem(i)
+        }
+        val order = playOrder().toMutableList()
+        val at = if (last) player.mediaItemCount else player.currentMediaItemIndex + 1
+        player.addMediaItems(at, songs.map(::item))
+        // Android would mix them into the shuffled songs somewhere: put them where they were asked for.
+        val moved = order.map { if (it >= at) it + songs.size else it }.toMutableList()
+        moved.addAll(if (last) moved.size else moved.indexOf(player.currentMediaItemIndex) + 1, songs.indices.map { at + it })
+        setOrder(moved)
+        val many = songs.size > 1
+        notice = if (last) (if (many) "已添加 ${songs.size} 首歌曲到播放队列" else "已添加到播放队列")
+            else (if (many) "${songs.size} 首歌曲将接着播放" else "将在下一首播放")
     }
 
-    fun addToQueue(track: Track) {
-        if (player.mediaItemCount == 0) return play(listOf(track))
-        player.addMediaItem(item(track))
+    /** All queue indices in the order they play. */
+    private fun playOrder(): List<Int> {
+        val timeline = player.currentTimeline
+        val result = mutableListOf<Int>()
+        var i = timeline.getFirstWindowIndex(player.shuffleModeEnabled)
+        while (i != C.INDEX_UNSET) {
+            result += i
+            i = timeline.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+        }
+        return result
+    }
+
+    private fun setOrder(order: List<Int>) {
+        if (player.shuffleModeEnabled) player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order.toIntArray(), System.nanoTime()))
+        orderTurn++
+        saveSession()
     }
 
     fun remove(queueIndex: Int) {
         if (queueIndex in 0 until player.mediaItemCount && queueIndex != player.currentMediaItemIndex) player.removeMediaItem(queueIndex)
     }
 
-    fun move(from: Int, to: Int) {
-        val count = player.mediaItemCount
-        if (from in 0 until count && to in 0 until count) player.moveMediaItem(from, to)
+    /** Drag to reorder the songs still to come; places are counted from the next song. */
+    fun moveUpcoming(from: Int, to: Int) {
+        val upcoming = upNext()
+        if (from !in upcoming.indices || to !in upcoming.indices || from == to) return
+        if (player.shuffleModeEnabled) {
+            val order = playOrder().toMutableList()
+            val first = order.indexOf(player.currentMediaItemIndex) + 1
+            order.add(first + to, order.removeAt(first + from))
+            setOrder(order)
+        } else {
+            player.moveMediaItem(upcoming[from], upcoming[to])
+            orderTurn++
+        }
+    }
+
+    fun clearUpcoming() {
+        val now = player.currentMediaItemIndex
+        if (player.mediaItemCount == 0) return
+        player.removeMediaItems(now + 1, player.mediaItemCount)
+        player.removeMediaItems(0, now)
+        saveSession()
     }
 
     fun toggleShuffle() { player.shuffleModeEnabled = !player.shuffleModeEnabled }
@@ -228,16 +330,20 @@ object Playback {
         lyricsJob?.cancel()
         val track = current
         lyrics = null
+        line = ""
+        updateWidget()
         if (track == null) {
             lyricsStatus = LyricsStatus.Idle
             return
         }
+        lyricOffset = LyricsStore.offset(track.id)
         lyricsStatus = LyricsStatus.Loading
         lyricsJob = scope.launch {
             val local = LyricsStore.local(track)
             if (local != null) {
                 lyrics = local
                 lyricsStatus = LyricsStatus.Ready
+                lookAhead()
                 return@launch
             }
             lyricsStatus = if (Prefs.autoLyrics.value) LyricsStatus.Searching else LyricsStatus.Missing
@@ -245,14 +351,47 @@ object Playback {
             if (current?.id != track.id) return@launch
             lyrics = found
             lyricsStatus = if (found != null) LyricsStatus.Ready else LyricsStatus.Missing
+            lookAhead()
         }
+    }
+
+    /** The next song's lyrics are looked up ahead of time. */
+    private suspend fun lookAhead() {
+        val next = upNext().firstOrNull()?.let { queue.getOrNull(it) } ?: return
+        if (Prefs.autoLyrics.value && LyricsStore.local(next) == null) LyricsStore.online(next)
+    }
+
+    /** Index of the line being sung, with this song's own timing; -1 before the first. */
+    fun activeLine(positionMs: Long = player.currentPosition): Int = lyrics?.index(positionMs / 1000.0 - lyricOffset) ?: -1
+
+    private fun sing() {
+        val words = lyrics?.takeIf { it.synced } ?: return
+        val text = words.lines.getOrNull(activeLine())?.text?.substringBefore('\n') ?: ""
+        if (text.isNotEmpty() && text != line) {
+            line = text
+            updateWidget()
+        }
+    }
+
+    /** 调整歌词时间: later (or, below zero, earlier) by this many seconds, up to a minute; 0 puts it back. */
+    fun adjustLyrics(delta: Double) {
+        val track = current ?: return
+        lyricOffset = if (delta == 0.0) 0.0 else (Math.round((lyricOffset + delta) * 10) / 10.0).coerceIn(-60.0, 60.0)
+        LyricsStore.setOffset(track.id, lyricOffset)
+    }
+
+    fun updateWidget() {
+        val track = current ?: return
+        MusicWidget.show(app, WidgetState(track.title, track.artist, track.artwork, isPlaying, track.id in Library.favorites.value, line))
     }
 
     /** Lyrics picked by hand: kept for this song from now on. */
     fun useLyrics(track: Track, value: Lyrics) {
+        LyricsStore.forget(track.id)
         LyricsStore.keep(track.id, value)
         if (current?.id == track.id) {
             lyricsJob?.cancel()
+            lyricOffset = 0.0
             lyrics = value
             lyricsStatus = LyricsStatus.Ready
         }
@@ -279,20 +418,27 @@ object Playback {
     }
 
     private fun restoreSession() {
-        if (!Prefs.resumeLastTrack.value) return
-        val raw = Prefs.string("session.queue") ?: return
+        val raw = Prefs.string("session.queue")
+        if (!Prefs.resumeLastTrack.value || raw == null) {
+            restored.complete(Unit)
+            return
+        }
         scope.launch {
             Library.loaded.first { it }
-            val byId = Library.snapshot.value.byId
+            // The songs are grouped a moment after they are loaded.
+            val byId = kotlinx.coroutines.withTimeoutOrNull(3000) { Library.snapshot.first { it.tracks.isNotEmpty() } }?.byId ?: emptyMap()
             val ids = runCatching { JSONArray(raw) }.getOrNull() ?: return@launch
             val savedIndex = Prefs.long("session.index").toInt()
             val savedId = ids.optString(savedIndex)
             val tracks = (0 until ids.length()).mapNotNull { byId[ids.getString(it)] }
             if (tracks.isEmpty() || player.mediaItemCount > 0) return@launch
             val start = tracks.indexOfFirst { it.id == savedId }.coerceAtLeast(0)
-            val position = if (tracks.getOrNull(start)?.id == savedId) Prefs.long("session.position") else 0L
+            // A song that had played to its end starts again, instead of ending at once.
+            val position = tracks[start].let { t ->
+                Prefs.long("session.position").takeIf { t.id == savedId && (t.durationMs <= 0 || it < t.durationMs - 1500) } ?: 0L
+            }
             player.setMediaItems(tracks.map(::item), start, position)
             player.prepare()
-        }
+        }.invokeOnCompletion { restored.complete(Unit) }
     }
 }

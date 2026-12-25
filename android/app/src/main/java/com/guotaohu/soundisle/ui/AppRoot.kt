@@ -50,6 +50,8 @@ import com.guotaohu.soundisle.playback.Playback
 import com.guotaohu.soundisle.update.UpdateState
 import com.guotaohu.soundisle.update.Updater
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Where the person is in the app. Overlays (正在播放, 沉浸歌词) sit above these. */
 sealed class Screen {
@@ -153,6 +155,37 @@ fun AppRoot() {
     if (problem != null) {
         LaunchedEffect(problem) { delay(3500); Playback.problem = null }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Toast(problem) }
+    }
+
+    // A short confirmation, like 已添加到播放队列.
+    val notice = Playback.notice
+    if (notice != null && problem == null) {
+        LaunchedEffect(notice) { delay(2200); Playback.notice = null }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Toast(notice) }
+    }
+    Overlays.inspected?.let { song -> SongInfoSheet(song) { Overlays.inspected = null } }
+
+    // Why the app was opened: a shortcut on its icon, the widget, or a file from another app.
+    val wanted = MainActivity.wanted
+    LaunchedEffect(wanted) {
+        if (wanted == null) return@LaunchedEffect
+        MainActivity.wanted = null
+        if (wanted.file != null) {
+            val track = runCatching { Library.openFile(wanted.file) }.getOrNull()
+            if (track != null) { Playback.play(listOf(track)); nowPlaying = true }
+            return@LaunchedEffect
+        }
+        if (wanted.open == "player") {
+            withTimeoutOrNull(4000) { Playback.restored.await() }
+            nowPlaying = Playback.current != null
+            return@LaunchedEffect
+        }
+        val songs = withTimeoutOrNull(4000) { Library.snapshot.first { it.songs.isNotEmpty() } }?.songs ?: return@LaunchedEffect
+        when (wanted.open) {
+            "shuffle" -> Playback.play(songs, shuffled = true)
+            "favorites" -> Playback.play(songs.filter { it.id in Library.favorites.value }, shuffled = true)
+            "search" -> { immersive = false; nowPlaying = false; if (stack.last() != Screen.Search) nav.open(Screen.Search) }
+        }
     }
 
     // Updates: checked once a day when allowed; the window shows progress and opens the installer.

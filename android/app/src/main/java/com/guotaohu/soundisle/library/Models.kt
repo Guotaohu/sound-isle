@@ -29,7 +29,14 @@ data class Track(
     val startMs: Long? = null,
     val endMs: Long? = null,
     val added: Long = System.currentTimeMillis(),
+    val codec: String = "",
+    val channels: Int? = null,
+    val bits: Int? = null,
+    val label: String? = null,
 ) {
+    /** Formats Android's own decoders can't open; they are decoded first. */
+    val needsDecoding: Boolean get() = codec == "alac" || format in setOf("APE", "WMA", "ASF", "WV", "AIFF", "AIF", "AIFC", "CAF")
+
     /** Traditional and simplified spellings are the same singer and the same album. */
     val albumId: String by lazy { TextKeys.identity(albumArtist) + "\u001F" + TextKeys.identity(album) }
     val artistId: String by lazy { TextKeys.identity(artist) }
@@ -43,7 +50,8 @@ data class Track(
         trackNumber?.let { put("track", it) }; disc?.let { put("disc", it) }; year?.let { put("year", it) }
         genre?.let { put("genre", it) }; put("format", format); sampleRate?.let { put("rate", it) }
         bitRate?.let { put("bitRate", it) }; artwork?.let { put("art", it) }; lrcUri?.let { put("lrc", it) }
-        startMs?.let { put("start", it) }; endMs?.let { put("end", it) }; put("added", added)
+        startMs?.let { put("start", it) }; endMs?.let { put("end", it) }; put("added", added); put("codec", codec)
+        channels?.let { put("channels", it) }; bits?.let { put("bits", it) }; label?.let { put("label", it) }
     }
 
     companion object {
@@ -57,6 +65,7 @@ data class Track(
             startMs = if (o.has("start")) o.getLong("start") else null,
             endMs = if (o.has("end")) o.getLong("end") else null,
             added = o.optLong("added", System.currentTimeMillis()),
+            codec = o.optString("codec"), channels = o.optIntOrNull("channels"), bits = o.optIntOrNull("bits"), label = o.optStringOrNull("label"),
         )
     }
 }

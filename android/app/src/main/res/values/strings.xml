@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">声屿</string>
+    <string name="widget_note">看歌词、切歌、收藏</string>
+    <string name="shortcut_shuffle">随机播放全部</string>
+    <string name="shortcut_favorites">播放收藏</string>
+    <string name="shortcut_search">搜索</string>
 </resources>

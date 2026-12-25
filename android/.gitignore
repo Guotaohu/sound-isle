@@ -5,3 +5,6 @@ local.properties
 *.jks
 *.p12
 .idea/
+
+native/build/
+app/src/main/jniLibs/

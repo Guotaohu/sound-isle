@@ -38,17 +38,23 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,17 +64,30 @@ import com.guotaohu.soundisle.library.Album
 import com.guotaohu.soundisle.library.Library
 import com.guotaohu.soundisle.library.LibrarySnapshot
 import com.guotaohu.soundisle.library.Track
+import com.guotaohu.soundisle.library.shareSong
 import com.guotaohu.soundisle.playback.Playback
+import kotlinx.coroutines.launch
 
 private val tabs = listOf("专辑", "歌手", "歌曲", "收藏")
 
 /** The menu of a song, the same everywhere. */
-fun trackActions(track: Track, favorites: Set<String>, nav: Nav): List<TrackAction> = listOf(
-    TrackAction("下一首播放") { Playback.playNext(track) },
-    TrackAction("加入播放队列") { Playback.addToQueue(track) },
+@Composable
+fun trackActions(track: Track, favorites: Set<String>, nav: Nav): List<TrackAction> {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    return songActions(track, favorites, { nav.open(Screen.AlbumPage(it)) }, { nav.open(Screen.ArtistPage(it)) }) {
+        scope.launch { shareSong(context, track) }
+    }
+}
+
+fun songActions(track: Track, favorites: Set<String>, onAlbum: (String) -> Unit, onArtist: (String) -> Unit, share: () -> Unit) = listOf(
+    TrackAction("下一首播放") { Playback.playNext(listOf(track)) },
+    TrackAction("添加到播放队列") { Playback.addToQueue(listOf(track)) },
     TrackAction(if (track.id in favorites) "取消收藏" else "收藏") { Library.toggleFavorite(track.id) },
-    TrackAction("前往专辑") { nav.open(Screen.AlbumPage(track.albumId)) },
-    TrackAction("前往歌手") { nav.open(Screen.ArtistPage(track.artistId)) },
+    TrackAction("前往专辑") { onAlbum(track.albumId) },
+    TrackAction("前往歌手") { onArtist(track.artistId) },
+    TrackAction("分享", share),
+    TrackAction("歌曲信息") { Overlays.inspected = track },
 )
 
 @Composable
@@ -162,8 +181,16 @@ fun AlbumGrid(albums: List<Album>, nav: Nav, header: (@Composable () -> Unit)? =
 
 @Composable
 fun AlbumTile(album: Album, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(modifier.clickable(onClick = onClick)) {
-        Cover(album.artwork, Modifier.fillMaxWidth())
+    var menu by remember { mutableStateOf(false) }
+    Column(modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true })) {
+        Box {
+            Cover(album.artwork, Modifier.fillMaxWidth())
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("播放专辑") }, onClick = { menu = false; Playback.play(album.tracks) })
+                DropdownMenuItem(text = { Text("下一首播放") }, onClick = { menu = false; Playback.playNext(album.tracks) })
+                DropdownMenuItem(text = { Text("添加到播放队列") }, onClick = { menu = false; Playback.addToQueue(album.tracks) })
+            }
+        }
         Spacer(Modifier.height(8.dp))
         Text(album.name, color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(album.artist, color = Palette.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -2,6 +2,7 @@ package com.guotaohu.soundisle
 
 import com.guotaohu.soundisle.core.CueSheet
 import com.guotaohu.soundisle.core.Lyrics
+import com.guotaohu.soundisle.core.TagText
 import com.guotaohu.soundisle.core.clock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -37,6 +38,27 @@ class CoreTest {
         // Kept on disk as LRC and read back the same.
         val again = Lyrics.parse(lyrics.toLrc(), "test")!!
         assertEquals(lyrics.lines.map { it.text }, again.lines.map { it.text })
+    }
+
+    @Test
+    fun lyricTiming() {
+        val lyrics = Lyrics.parse("[00:01.00]第一行\n[00:02.00]第二行", "test")!!
+        assertEquals(1.5, lyrics.shifted(0.5).lines[0].time, 0.0001)
+        assertEquals(0.0, lyrics.shifted(-3.0).lines[1].time, 0.0001)
+    }
+
+    @Test
+    fun tagText() {
+        val garbled = String("原来你什么都不想要".toByteArray(Charset.forName("GB18030")), Charsets.ISO_8859_1)
+        assertEquals("原来你什么都不想要", TagText.clean(garbled))
+        for (fine in listOf("Beyoncé", "Sigur Rós – Ágætis byrjun", "Why?", "周杰伦", "Café Déjà Vu")) assertEquals(fine, TagText.clean(fine))
+        for (broken in listOf("????????", "  ", "\uFFFD\uFFFD", null)) assertNull(TagText.clean(broken))
+        assertEquals(2, TagText.number("2/12"))
+        assertNull(TagText.number("A1"))
+        assertTrue(TagText.coverScore("陈奕迅 封面", emptySet(), false) > 0)
+        assertEquals(0, TagText.coverScore("封底", emptySet(), true))
+        assertTrue(TagText.coverScore("IMG_1", emptySet(), true) > 0)
+        assertEquals("03 A B  歌.flac", TagText.exportName(3, "A/B: 歌?", "flac"))
     }
 
     @Test
