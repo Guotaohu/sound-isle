@@ -31,7 +31,21 @@ actor MusicServices {
     static let shared = MusicServices()
     private var lyricCache: [String: [LyricMatch]] = [:]
     private var lyricRetry = Date.distantPast
-    private let session: URLSession = {
+    static var defaultDomestic: Bool {
+        ["Asia/Shanghai", "Asia/Urumqi", "Asia/Chongqing", "PRC"].contains(TimeZone.current.identifier)
+    }
+    static var domesticFirst: Bool {
+        UserDefaults.standard.object(forKey: "domesticFirst") as? Bool ?? defaultDomestic
+    }
+
+    private var session: URLSession { Self.domesticFirst ? fastSession : standardSession }
+    private let fastSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 4
+        config.timeoutIntervalForResource = 7
+        return URLSession(configuration: config)
+    }()
+    private let standardSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 14
         config.timeoutIntervalForResource = 22
@@ -71,10 +85,11 @@ actor MusicServices {
         return body
     }
 
-    /// Finds a photo of a singer or band on Wikipedia. Returns nil when nothing fitting exists;
+    /// Finds a photo of a singer or band on NetEase or Wikipedia. Returns nil when nothing fitting exists;
     /// throws only when the network fails, so the lookup can be retried later.
     func artistPhoto(_ name: String) async throws -> Data? {
         let han = name.range(of: "\\p{Han}", options: .regularExpression) != nil
+        if Self.domesticFirst, let photo = try? await neteasePhoto(name) { return photo }
         var failures = 0
         for locale in han ? ["zh", "en"] : ["en", "zh"] {
             do {
@@ -167,13 +182,22 @@ actor MusicServices {
 
 extension MusicServices {
     /// The year an album first came out, for albums whose files carry no year.
-    /// Looks in the iTunes catalogue first (good for Chinese pop), then MusicBrainz. Only names that really
+    /// Checks NetEase when preferred, then iTunes and MusicBrainz. Only names that really
     /// match count: the album title must match and, when known, the artist too. Returns nil when unsure;
     /// throws only when the network itself failed, so the album can be tried again later.
     func albumYear(album: String, artist: String) async throws -> Int? {
         let han = (album + artist).range(of: "\\p{Han}", options: .regularExpression) != nil
         var reached = false
-        for country in han ? ["tw", "cn"] : ["us"] {
+        let domestic = Self.domesticFirst
+        if domestic {
+            do {
+                let year = try await neteaseYear(album: album, artist: artist)
+                reached = true
+                if let year { return year }
+            } catch {}
+        }
+        let countries = domestic ? ["cn", han ? "tw" : "us"] : (han ? ["tw", "cn"] : ["us"])
+        for country in countries {
             do {
                 let year = try await iTunesYear(album: album, artist: artist, country: country)
                 reached = true
@@ -267,13 +291,21 @@ extension MusicServices {
 // MARK: - Automatic lyrics
 
 extension MusicServices {
-    /// Lyrics for a song without asking: LRCLIB's exact lookup first (title + artist + album + length),
-    /// then its search under the original name and under the simplified / traditional spelling.
+    /// Try the preferred provider first. LRCLIB uses exact and alternate spelling searches.
     /// A result counts only when the title matches and the length is within a few seconds, so a wrong
     /// song is rather left without lyrics than given someone else's. Synced lyrics win over plain text.
-    /// Returns nil when nothing fits; throws only when LRCLIB could not be reached.
+    /// Returns nil when nothing fits; throws only when both services are unreachable.
     func autoLyrics(title: String, artist: String, album: String, duration: Double) async throws -> Lyrics? {
         var reached = false
+        let domestic = Self.domesticFirst
+        func localMatch() async -> Lyrics? {
+            do {
+                let found = try await neteaseLyrics(title: title, artist: artist, duration: duration)
+                reached = true
+                return found
+            } catch { return nil }
+        }
+        if domestic, let found = await localMatch() { return found }
         var plainFallback: Lyrics?
         do {
             if let found = try await lrclibLyrics(title: title, artist: artist, album: album, duration: duration) {
@@ -285,12 +317,7 @@ extension MusicServices {
                 plainFallback = found.lyrics.map { var l = $0; l.source = "LRCLIB · 自动匹配"; return l }
             } else { reached = true }
         } catch {}
-        // Second source, mostly for Chinese songs LRCLIB doesn't have.
-        do {
-            let found = try await neteaseLyrics(title: title, artist: artist, duration: duration)
-            reached = true
-            if let found { return found }
-        } catch {}
+        if !domestic, let found = await localMatch() { return found }
         if !reached { throw AppProblem("暂时无法连接歌词服务。") }
         return plainFallback
     }
@@ -345,7 +372,7 @@ extension MusicServices {
     }
 }
 
-// MARK: - NetEase Cloud Music (second lyrics source)
+// MARK: - NetEase Cloud Music
 
 /// One song found on NetEase Cloud Music.
 struct NeteaseSong: Decodable, Identifiable {
@@ -373,6 +400,58 @@ extension MusicServices {
         let (body, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw AppProblem("网易云音乐暂时不可用。") }
         return body
+    }
+
+    private struct MusicResult: Decodable {
+        struct Item: Decodable {
+            let name: String?
+            let artist: ArtistName?
+            let publishTime: Int64?
+            let img1v1Url: String?
+            let picUrl: String?
+        }
+        struct ArtistName: Decodable { let name: String? }
+        struct Search: Decodable { let artists: [Item]?; let albums: [Item]? }
+        let result: Search?
+    }
+
+    private func musicSearch(_ term: String, type: String) async throws -> MusicResult.Search? {
+        let body = try await netease("/api/search/get/web", [
+            URLQueryItem(name: "s", value: term), URLQueryItem(name: "type", value: type),
+            URLQueryItem(name: "limit", value: "20"), URLQueryItem(name: "offset", value: "0")
+        ])
+        return try JSONDecoder().decode(MusicResult.self, from: body).result
+    }
+
+    private func neteaseYear(album: String, artist: String) async throws -> Int? {
+        let term = artist == "未知歌手" ? album : album + " " + artist
+        let results = try await musicSearch(term, type: "10")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let current = calendar.component(.year, from: Date())
+        return (results?.albums ?? []).compactMap { item -> Int? in
+            guard Self.sameName(item.name ?? "", album), Self.sameArtist(item.artist?.name ?? "", artist),
+                  let time = item.publishTime, time > 0 else { return nil }
+            let year = calendar.component(.year, from: Date(timeIntervalSince1970: Double(time) / 1000))
+            return (1900...current).contains(year) ? year : nil
+        }.min()
+    }
+
+    private func neteasePhoto(_ name: String) async throws -> Data? {
+        let results = try await musicSearch(name, type: "100")
+        for item in results?.artists ?? [] where Self.sameName(item.name ?? "", name) {
+            for raw in [item.img1v1Url, item.picUrl].compactMap({ $0 }) {
+                guard !raw.contains("5639395138885805"), var url = URLComponents(string: raw),
+                      url.host?.lowercased().hasSuffix(".music.126.net") == true else { continue }
+                url.scheme = "https"
+                url.queryItems = [URLQueryItem(name: "param", value: "800y800")]
+                guard let address = url.url else { continue }
+                let (data, response) = try await session.data(from: address)
+                if (response as? HTTPURLResponse)?.statusCode == 200,
+                   response.mimeType?.hasPrefix("image/") == true, !data.isEmpty, data.count < 15_000_000 { return data }
+            }
+        }
+        return nil
     }
 
     func neteaseSearch(_ term: String) async throws -> [NeteaseSong] {

@@ -1,6 +1,7 @@
 package com.guotaohu.soundisle.net
 
 import com.guotaohu.soundisle.BuildConfig
+import com.guotaohu.soundisle.Prefs
 import com.guotaohu.soundisle.core.Lyrics
 import com.guotaohu.soundisle.core.TextKeys
 import com.guotaohu.soundisle.core.UNKNOWN_ARTIST
@@ -59,8 +60,9 @@ object MusicServices {
         withContext(Dispatchers.IO) {
             val connection = URL(address).openConnection() as HttpURLConnection
             try {
-                connection.connectTimeout = 12_000
-                connection.readTimeout = 18_000
+                val fast = Prefs.domesticFirst.value && connection.url.host != "api.github.com"
+                connection.connectTimeout = if (fast) 2500 else 12_000
+                connection.readTimeout = if (fast) 4000 else 18_000
                 connection.setRequestProperty("User-Agent", AGENT)
                 headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
                 val status = connection.responseCode
@@ -153,11 +155,15 @@ object MusicServices {
     // MARK: Automatic lyrics
 
     /**
-     * Lyrics without asking: LRCLIB's exact lookup, then its search under the original and the other script,
-     * then NetEase. Returns null when nothing fits; throws [Unreachable] only when no service could be reached.
+     * Try the preferred provider first. Throw only if neither service is reachable.
      */
     suspend fun autoLyrics(title: String, artist: String, album: String, duration: Double): Lyrics? {
         var reached = false
+        val domestic = Prefs.domesticFirst.value
+        suspend fun localMatch(): Lyrics? = try {
+            neteaseBest(title, artist, duration).also { reached = true }
+        } catch (_: Unreachable) { null }
+        if (domestic) localMatch()?.let { return it }
         var plainFallback: Lyrics? = null
         try {
             val found = lrclibBest(title, artist, album, duration)
@@ -168,12 +174,7 @@ object MusicServices {
             }
         } catch (_: Unreachable) {
         }
-        try {
-            val found = neteaseBest(title, artist, duration)
-            reached = true
-            if (found != null) return found
-        } catch (_: Unreachable) {
-        }
+        if (!domestic) localMatch()?.let { return it }
         if (!reached) throw Unreachable("暂时无法连接歌词服务。")
         return plainFallback
     }
@@ -229,16 +230,33 @@ object MusicServices {
         return lyrics.copy(source = "网易云音乐 · 自动匹配")
     }
 
+    private fun stores(han: Boolean): List<String> = when {
+        Prefs.domesticFirst.value -> listOf("cn", if (han) "tw" else "us")
+        han -> listOf("tw", "cn")
+        else -> listOf("us")
+    }
+
     // MARK: Album years
 
     /**
-     * The year an album first came out: iTunes first (good for Chinese pop), then MusicBrainz.
+     * The year an album first came out: NetEase when preferred, then iTunes and MusicBrainz.
      * Null when unsure; throws [Unreachable] only when the network itself failed.
      */
     suspend fun albumYear(album: String, artist: String): Int? {
         val han = TextKeys.hasHan(album + artist)
         var reached = false
-        for (country in if (han) listOf("tw", "cn") else listOf("us")) {
+        if (Prefs.domesticFirst.value) {
+            try {
+                val year = neteaseAlbums(album, artist).mapNotNull { item ->
+                    val millis = item.optLong("publishTime")
+                    if (millis <= 0) null else java.time.Instant.ofEpochMilli(millis)
+                        .atZone(java.time.ZoneId.of("Asia/Shanghai")).year.takeIf { it in 1900..java.time.Year.now().value }
+                }.minOrNull()
+                reached = true
+                if (year != null) return year
+            } catch (_: Unreachable) {}
+        }
+        for (country in stores(han)) {
             try {
                 val year = iTunesYear(album, artist, country)
                 reached = true
@@ -310,14 +328,19 @@ object MusicServices {
     }
 
     /**
-     * Where to find the cover of an album that has none: iTunes, then NetEase (good for Chinese albums),
+     * Where to find the cover of an album that has none: iTunes and NetEase in preference order,
      * then MusicBrainz with the Cover Art Archive. Only real matches count: the album name must match,
      * and the singer too when known. Null when unsure; throws [Unreachable] only when nothing could be reached.
      */
     suspend fun albumCover(album: String, artist: String): String? {
         var reached = false
+        val domestic = Prefs.domesticFirst.value
+        suspend fun localMatch(): String? = try {
+            neteaseCover(album, artist).also { reached = true }
+        } catch (_: Unreachable) { null }
+        if (domestic) localMatch()?.let { return it }
         val han = TextKeys.hasHan(album + artist)
-        for (country in if (han) listOf("tw", "cn") else listOf("us")) {
+        for (country in stores(han)) {
             try {
                 val found = iTunesCover(album, artist, country)
                 reached = true
@@ -325,12 +348,7 @@ object MusicServices {
             } catch (_: Unreachable) {
             }
         }
-        try {
-            val found = neteaseCover(album, artist)
-            reached = true
-            if (found != null) return found
-        } catch (_: Unreachable) {
-        }
+        if (!domestic) localMatch()?.let { return it }
         try {
             val found = musicBrainzCover(album, artist)
             reached = true
@@ -354,16 +372,24 @@ object MusicServices {
         return small.replace("100x100bb", "1000x1000bb")
     }
 
-    private suspend fun neteaseCover(album: String, artist: String): String? {
+    private suspend fun neteaseAlbums(album: String, artist: String): List<JSONObject> {
         val term = if (artist == UNKNOWN_ARTIST) album else "$album $artist"
         val (status, body) = get("https://music.163.com/api/search/get/web?" +
             query("s" to term, "type" to "10", "limit" to "20", "offset" to "0"), neteaseHeaders)
         if (status != 200) throw Unreachable("网易云音乐暂时不可用。")
-        val albums = runCatching { JSONObject(body).optJSONObject("result")?.optJSONArray("albums") }.getOrNull() ?: return null
+        val albums = runCatching { JSONObject(body).optJSONObject("result")?.optJSONArray("albums") }.getOrNull() ?: return emptyList()
+        val matches = mutableListOf<JSONObject>()
         for (i in 0 until albums.length()) {
             val a = albums.getJSONObject(i)
             val singer = a.optJSONObject("artist")?.optString("name") ?: ""
             if (!TextKeys.sameName(a.optString("name"), album) || !TextKeys.sameArtist(singer, artist)) continue
+            matches.add(a)
+        }
+        return matches
+    }
+
+    private suspend fun neteaseCover(album: String, artist: String): String? {
+        for (a in neteaseAlbums(album, artist)) {
             val pic = a.optString("picUrl").takeIf { it.startsWith("http") } ?: continue
             return pic.replaceFirst("http://", "https://") + "?param=1000y1000"
         }
@@ -392,12 +418,17 @@ object MusicServices {
     }
 
     /**
-     * Where to find a photo of a singer or band: Wikipedia (as in the Mac app), then NetEase.
+     * Where to find a photo of a singer or band: Wikipedia and NetEase in preference order.
      * Only pages about musicians whose title is the name count; NetEase only when the name is the same.
      */
     suspend fun artistPhoto(name: String): String? {
         val han = TextKeys.hasHan(name)
         var reached = false
+        val domestic = Prefs.domesticFirst.value
+        suspend fun localMatch(): String? = try {
+            neteasePhoto(name).also { reached = true }
+        } catch (_: Unreachable) { null }
+        if (domestic) localMatch()?.let { return it }
         for (locale in if (han) listOf("zh", "en") else listOf("en", "zh")) {
             try {
                 val found = wikipediaPhoto(name, locale)
@@ -406,12 +437,7 @@ object MusicServices {
             } catch (_: Unreachable) {
             }
         }
-        try {
-            val found = neteasePhoto(name)
-            reached = true
-            if (found != null) return found
-        } catch (_: Unreachable) {
-        }
+        if (!domestic) localMatch()?.let { return it }
         if (!reached) throw Unreachable("暂时无法联网查找歌手照片。")
         return null
     }

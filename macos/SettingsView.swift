@@ -32,6 +32,7 @@ struct SettingsView: View {
     @AppStorage(Preference.flowingBackground) private var flowing = true
     @AppStorage(Preference.artistPhotosOnline) private var photos = true
     @AppStorage(Preference.albumYearsOnline) private var years = true
+    @AppStorage("domesticFirst") private var domesticFirst = MusicServices.defaultDomestic
     @AppStorage(Preference.autoLyrics) private var autoLyrics = true
     @AppStorage(Preference.discInertia) private var inertia = true
     @AppStorage(Preference.pauseDim) private var pauseDim = true
@@ -69,12 +70,14 @@ struct SettingsView: View {
                     toggle("侧边栏随封面微微变色", $sidebarTint)
                 }
                 section("联网") {
+                    toggle("优先使用国内音乐源", $domesticFirst, note: "优先从网易云音乐查找歌词、专辑年份和歌手照片，未找到时尝试其他来源。默认按设备时区选择。")
+                    divider
                     toggle("自动搜索歌词", $autoLyrics, note: "没有歌词的歌，播放时自动从 LRCLIB 和网易云音乐查找并配上；配错了可以手动重新搜索")
                         .onChange(of: autoLyrics) { on in if on { store.findLyricsAutomatically() } }
                     divider
-                    toggle("自动获取歌手照片", $photos, note: "从维基百科查找，只在打开歌手页面时进行")
+                    toggle("自动获取歌手照片", $photos, note: "从维基百科或网易云音乐查找，只在打开歌手页面时进行")
                     divider
-                    toggle("自动补全专辑年份", $years, note: "音乐文件里没写年份的专辑，从 iTunes 和 MusicBrainz 查找；只记在声屿里，不改动音乐文件")
+                    toggle("自动补全专辑年份", $years, note: "音乐文件里没写年份的专辑，从 iTunes、MusicBrainz 等来源查找；只记在声屿里，不改动音乐文件")
                         .onChange(of: years) { on in if on { store.retryAlbumYears() } }
                     divider
                     row {

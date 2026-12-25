@@ -337,15 +337,23 @@ fun LyricsSearchDialog(track: Track, onDone: () -> Unit) {
     var note by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
+    var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun search() {
+        searchJob?.cancel()
+        val term = query
+        results = emptyList()
         busy = true
         note = null
-        scope.launch {
-            val a = async { runCatching { MusicServices.searchLrclib(query) }.getOrNull() }
-            val b = async { runCatching { MusicServices.searchNetease(query) }.getOrNull() }
+        searchJob = scope.launch {
+            val domestic = Prefs.domesticFirst.value
+            val a = async { runCatching { MusicServices.searchLrclib(term) }.getOrNull()?.sortedByDescending { it.synced } }
+            val b = async { runCatching { MusicServices.searchNetease(term) }.getOrNull() }
+            val first = if (domestic) b else a
+            val second = if (domestic) a else b
+            results = first.await().orEmpty()
+            results = results + second.await().orEmpty()
             val lrclib = a.await()
             val netease = b.await()
-            results = (lrclib ?: emptyList()).sortedByDescending { it.synced } + (netease ?: emptyList())
             note = when {
                 lrclib == null && netease == null -> "暂时无法连接歌词服务"
                 results.isEmpty() -> "没有找到，换个关键词试试"
@@ -375,7 +383,7 @@ fun LyricsSearchDialog(track: Track, onDone: () -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
                 when {
-                    busy -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+                    busy && results.isEmpty() -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(Modifier.size(22.dp), color = Palette.secondary, strokeWidth = 2.dp)
                     }
                     note != null -> Text(note!!, color = Palette.tertiary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))

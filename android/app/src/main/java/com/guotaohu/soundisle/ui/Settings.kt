@@ -105,11 +105,13 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
                 Toggle("轻微振动", "haptics", Prefs.haptics, "翻动封面流、调整播放队列时")
             }
             Group("联网") {
+                Toggle("优先使用国内音乐源", "domesticFirst", Prefs.domesticFirst, "优先从网易云音乐查找歌词、专辑年份、封面和歌手照片，未找到时尝试其他来源。默认按设备时区选择。")
+                Line()
                 Toggle("自动搜索歌词", "autoLyrics", Prefs.autoLyrics, "没有歌词的歌，播放时自动从 LRCLIB 和网易云音乐查找并配上；配错了可以在歌词页重新搜索") {
                     if (it) Playback.retryLyrics()
                 }
                 Line()
-                Toggle("自动补全专辑年份", "albumYearsOnline", Prefs.albumYearsOnline, "音乐文件里没写年份的专辑，从 iTunes 和 MusicBrainz 查找；只记在声屿里，不改动音乐文件") {
+                Toggle("自动补全专辑年份", "albumYearsOnline", Prefs.albumYearsOnline, "音乐文件里没写年份的专辑，从 iTunes、MusicBrainz 等来源查找；只记在声屿里，不改动音乐文件") {
                     if (it) Library.findYears(retryMissing = true)
                 }
                 Line()

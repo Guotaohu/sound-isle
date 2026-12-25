@@ -74,6 +74,8 @@ Sound Isle requires no account, collects no usage analytics, and does not upload
 
 Local playback works offline. Online searches for lyrics, artwork, and other music information send relevant details such as song titles, artist names, album titles, or track durations to the corresponding services. You can disable automatic lookups in settings. Update checks connect to GitHub.
 
+Under **设置 → 联网** (Settings → Network), enable **优先使用国内音乐源** to try NetEase Cloud Music first for automatic lyrics, release years, artist photos, and Android album covers. Other providers are used if no match is found. Manual lyrics searches query both services. Wikipedia remains the source for biographies. The default depends on your device’s time zone, without a location or IP lookup.
+
 ## Frequently asked questions
 
 **Why does a full-disc album appear as a single track?**

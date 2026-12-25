@@ -391,10 +391,13 @@ struct LyricsLookup: View {
             if waiting { ProgressView().controlSize(.small) }
             if let problem { Text(problem).foregroundStyle(.secondary) }
             List {
+                if MusicServices.domesticFirst && !netease.isEmpty {
+                    Section("网易云音乐") { ForEach(netease) { neteaseRow($0) } }
+                }
                 if !matches.isEmpty {
                     Section("LRCLIB") { ForEach(matches) { lrclibRow($0) } }
                 }
-                if !netease.isEmpty {
+                if !MusicServices.domesticFirst && !netease.isEmpty {
                     Section("网易云音乐") { ForEach(netease) { neteaseRow($0) } }
                 }
             }
@@ -455,8 +458,15 @@ struct LyricsLookup: View {
         netease = []
         request = Task {
             async let fromNetease = try? MusicServices.shared.neteaseSearch(term)
+            async let fromLRCLIB = MusicServices.shared.searchLyrics(term)
+            let domestic = MusicServices.domesticFirst
+            if domestic {
+                let preferred = await fromNetease ?? []
+                guard !Task.isCancelled else { return }
+                netease = preferred
+            }
             do {
-                let found = try await MusicServices.shared.searchLyrics(term)
+                let found = try await fromLRCLIB
                 guard !Task.isCancelled else { return }
                 func score(_ item: LyricMatch) -> Double {
                     var total = item.syncedLyrics?.isEmpty == false ? 8.0 : 0
