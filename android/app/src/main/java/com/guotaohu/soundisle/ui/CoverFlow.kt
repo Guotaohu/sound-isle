@@ -49,7 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -81,7 +82,6 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
     val view = LocalView.current
     var flipped by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
 
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { tick(view) } }
     LaunchedEffect(pager.currentPage) { if (albums.getOrNull(pager.currentPage)?.id != flipped) flipped = null }
@@ -105,8 +105,11 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
                 val offset = (pager.currentPage - page) + pager.currentPageOffsetFraction
                 val clamped = offset.coerceIn(-1.5f, 1.5f)
                 val here = album.id == Playback.current?.albumId
-                val out by animateFloatAsState(if (here && page == pager.currentPage && flipped == null) 1f else 0f,
+                val reveal by animateFloatAsState(if (here && flipped != album.id) 1f else 0f,
                     spring(dampingRatio = 0.85f, stiffness = 160f), label = "disc")
+                // Retract before the neighbouring cover takes the foreground.
+                val focus = (1f - 2f * abs(offset)).coerceIn(0f, 1f)
+                val out = reveal.coerceIn(0f, 1f) * focus * focus * (3f - 2f * focus)
                 Box(
                     Modifier
                         .zIndex(10f - abs(offset))
@@ -117,7 +120,9 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
                             scaleY = s
                             translationX = offset * size.width * 0.36f
                             alpha = 1f - 0.3f * abs(clamped).coerceAtMost(1f)
-                            cameraDistance = 16f * density.density
+                            // Group alpha otherwise clips the protruding disc to the page bounds.
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            cameraDistance = size.width * 4f
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -163,7 +168,10 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
                     scope.launch {
                         flipped = null
                         val far = abs(target - pager.currentPage)
-                        pager.animateScrollToPage(target, animationSpec = tween((1100 + far * 40).coerceAtMost(2600), easing = FastOutSlowInEasing))
+                        // animateScrollToPage jumps close to distant targets before animating.
+                        val distance = (target - pager.currentPage - pager.currentPageOffsetFraction) * pager.layoutInfo.pageSize
+                        pager.animateScrollBy(distance, tween((1100 + far * 40).coerceAtMost(2600), easing = FastOutSlowInEasing))
+                        if (pager.currentPage != target) return@launch
                         if (albums[target].id != Playback.current?.albumId || !Playback.isPlaying) Playback.play(albums[target].tracks)
                     }
                 }
@@ -186,11 +194,13 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
 @Composable
 private fun FlipCard(modifier: Modifier, album: Album, flipped: Boolean, onTap: () -> Unit, onLong: () -> Unit) {
     val turn by animateFloatAsState(if (flipped) 180f else 0f, tween(560, easing = FastOutSlowInEasing), label = "flip")
-    val density = LocalDensity.current
     Box(
         modifier
             .fillMaxSize()
-            .graphicsLayer { rotationY = turn; cameraDistance = 18f * density.density }
+            .graphicsLayer {  
+                rotationY = if (turn <= 90f) turn else turn - 180f
+                cameraDistance = size.width * 4f
+            }
             .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap, onLongClick = onLong),
     ) {
         if (turn <= 90f) {
@@ -201,7 +211,6 @@ private fun FlipCard(modifier: Modifier, album: Album, flipped: Boolean, onTap: 
                 Modifier
                     .fillMaxSize()
                     .padding(vertical = 20.dp)
-                    .graphicsLayer { rotationY = 180f }
                     .clip(shape)
                     .background(Color(0xFF1B1917))
                     .border(1.dp, Palette.hairline, shape)

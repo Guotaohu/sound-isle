@@ -7,7 +7,7 @@ plugins {
 }
 
 // The version people see. Changing it and pushing to main publishes a new Android release.
-val appVersion = "1.2.0"
+val appVersion = "1.2.1"
 val versionParts = appVersion.split(".").map { it.toInt() }
 
 // Release signing comes from the CI (secrets); local builds without it get the debug key.
