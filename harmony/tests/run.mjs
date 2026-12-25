@@ -20,7 +20,7 @@ globalThis.stubs = {
   util: { TextDecoder: { create: (e, o) => ({ decodeToString: (d) => new TextDecoder(e, o).decode(d) }) } },
   i18n: { Transliterator: { getInstance: (id) => ({ transform: (s) => [...s].map((c) => table[id]?.[c] ?? c).join('') }) } },
 };
-for (const name of ['Lyrics', 'CueSheet', 'TextKeys', 'Tags', 'TagText', 'PlayOrder']) {
+for (const name of ['CoverMotion', 'Lyrics', 'CueSheet', 'TextKeys', 'Tags', 'TagText', 'PlayOrder']) {
   let text = ts.transpileModule(fs.readFileSync(`${root}/core/${name}.ets`, 'utf8'),
     { compilerOptions: { target: 'ES2021', module: 'ESNext' } }).outputText;
   text = text.replace(/import \{(.*?)\} from '@kit\..*?';/g, 'const {$1} = globalThis.stubs;').replace(/from '\.\/(\w+)'/g, "from './$1.mjs'");
@@ -32,6 +32,18 @@ const { TextKeys, SearchKey, SearchQuery } = await import(`${out}/TextKeys.mjs`)
 const { readTags } = await import(`${out}/Tags.mjs`);
 const { cleanTag, coverScore, exportName } = await import(`${out}/TagText.mjs`);
 const { PlayOrder } = await import(`${out}/PlayOrder.mjs`);
+
+const { discFocus, nearestAlbum } = await import(`${out}/CoverMotion.mjs`);
+assert.equal(discFocus(2, 2), 1);
+assert.equal(discFocus(2.25, 2), 0.5);
+assert.equal(discFocus(1.75, 2), 0.5);
+assert.equal(discFocus(2.5, 2), 0);
+assert.equal(discFocus(2.5, 3), 0);
+assert.equal(discFocus(10, 2), 0);
+assert.equal(nearestAlbum(-3, 5), 0);
+assert.equal(nearestAlbum(8, 3), 2);
+assert.equal(nearestAlbum(2.5, 5), 3);
+assert.equal(nearestAlbum(5, 0), 0);
 
 // Lyrics
 const lyrics = Lyrics.parse('[ti:测试]\n[offset:100]\n[00:01.20][00:03.02]第一句\n[00:02.30]第二句\n[00:03.02]下一行\n[00:04.00]', 't');

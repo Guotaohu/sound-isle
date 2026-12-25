@@ -1,3 +1,4 @@
+import { discFocus, nearestAlbum } from '../core/CoverMotion';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { AnimatorResult } from '@kit.ArkUI';
 import { clock } from '../core/Lyrics';
@@ -51,7 +52,7 @@ export struct Disc {
 
   private step(): void {
     const now = Date.now();
-    const passed = Math.min(0.1, (now - this.last) / 1000);
+    const passed = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
     this.last = now;
     const target = this.turning ? 1 : 0;
     const settle = Prefs.discInertia ? (target === 1 ? 0.45 : 0.7) : 0.001;
@@ -92,12 +93,32 @@ struct FlipCard {
   @Local turn: number = 0;
   @Local back: boolean = false;
 
+  private revision: number = 0;
+
+  aboutToAppear(): void {
+    this.back = this.flipped;
+  }
+
+  aboutToDisappear(): void {
+    this.revision++;
+  }
+
   @Monitor('flipped')
   changed(): void {
     // Half a turn each: the side changes while the card stands on edge.
+    const revision = ++this.revision;
     const target = this.flipped;
+    if (target === this.back) {
+      this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+        this.turn = 0;
+      });
+      return;
+    }
     this.getUIContext().animateTo({
       duration: 260, curve: Curve.EaseIn, onFinish: () => {
+        if (revision !== this.revision) {
+          return;
+        }
         this.back = target;
         this.turn = target ? -90 : 90;
         this.getUIContext().animateTo({ duration: 300, curve: Curve.EaseOut }, () => {
@@ -191,7 +212,20 @@ export struct CoverFlow {
   }
 
   aboutToDisappear(): void {
-    this.slide?.cancel();
+    this.stopSlide();
+  }
+
+  private stopSlide(): void {
+    const old = this.slide;
+    this.slide = undefined;
+    old?.cancel();
+  }
+
+  @Monitor('albums')
+  libraryChanged(): void {
+    this.stopSlide();
+    this.place = nearestAlbum(this.place, this.albums.length);
+    this.flipped = '';
   }
 
   @Monitor('middle')
@@ -220,12 +254,12 @@ export struct CoverFlow {
 
   /** How far the disc looks out from behind its cover. */
   private out(item: Placed): number {
-    return item.index === this.middle && item.album.id === this.playingHere && this.flipped.length === 0 ? 1 : 0;
+    return item.album.id === this.playingHere && this.flipped.length === 0 ? discFocus(this.place, item.index) : 0;
   }
 
   @Computed
   get middle(): number {
-    return Math.max(0, Math.min(this.albums.length - 1, Math.round(this.place)));
+    return nearestAlbum(this.place, this.albums.length);
   }
 
   /** Only the covers near the middle exist. */
@@ -237,15 +271,21 @@ export struct CoverFlow {
 
   private glide(target: number, duration: number, done: () => void = () => {
   }): void {
-    this.slide?.cancel();
+    this.stopSlide();
     const start = this.place;
     const slide = this.getUIContext().createAnimator({
       duration: duration, easing: 'ease-out', delay: 0, fill: 'forwards', direction: 'normal', iterations: 1, begin: 0, end: 1
     });
     slide.onFrame = (progress: number) => {
-      this.place = start + (target - start) * progress;
+      if (this.slide === slide) {
+        this.place = start + (target - start) * progress;
+      }
     };
     slide.onFinish = () => {
+      if (this.slide !== slide) {
+        return;
+      }
+      this.slide = undefined;
       this.place = target;
       done();
     };
@@ -305,13 +345,13 @@ export struct CoverFlow {
                 .width('94%')
                 .translate({ x: this.out(item) * this.side * 0.42 })
                 .opacity(this.out(item))
-                .animation({ duration: 520, curve: Curve.EaseOut })
+                .animation({ duration: this.place === item.index ? 520 : 0, curve: Curve.EaseOut })
               }
               Column() {
                 FlipCard({ album: item.album, flipped: this.flipped === item.album.id })
               }
               .translate({ x: -this.out(item) * this.side * 0.2 })
-              .animation({ duration: 520, curve: Curve.EaseOut })
+              .animation({ duration: this.place === item.index ? 520 : 0, curve: Curve.EaseOut })
             }
             .width(this.side)
             .rotate({ y: 1, angle: -50 * this.lean(item.index), perspective: 900 })
@@ -321,7 +361,7 @@ export struct CoverFlow {
             .zIndex(100 - Math.round(Math.abs(item.index - this.place) * 10))
             .onClick(() => this.touch(item))
             .gesture(LongPressGesture().onAction(() => Ui.open('album', item.album.id)))
-          }, (item: Placed) => item.album.id + item.album.art)
+          }, (item: Placed) => item.index.toString() + ":" + item.album.id + item.album.art)
         }
         .width('100%')
         .height(this.side + 60)
@@ -329,7 +369,7 @@ export struct CoverFlow {
         .gesture(
           PanGesture({ direction: PanDirection.Horizontal, distance: 6 })
             .onActionStart(() => {
-              this.slide?.cancel();
+              this.stopSlide();
               this.flipped = '';
               this.from = this.place;
             })
@@ -338,7 +378,10 @@ export struct CoverFlow {
             })
             .onActionEnd((event: GestureEvent) => {
               const target = Math.round(this.place - event.velocityX / 1400);
-              this.glide(Math.max(0, Math.min(this.albums.length - 1, target)), 380);
+              this.glide(nearestAlbum(target, this.albums.length), 380);
+            })
+            .onActionCancel(() => {
+              this.glide(this.middle, 220);
             })
         )
 
