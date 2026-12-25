@@ -1,0 +1,9 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "soundisle",
+  "version": "1.0.0",
+  "description": "声屿鸿蒙版",
+  "author": "Guotaohu",
+  "license": "",
+  "dependencies": {}
+}
