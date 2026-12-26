@@ -253,7 +253,7 @@ struct Index {
       }
       if (Playback.current !== null && Ui.nowPlaying) {
         NowPlaying()
-          .transition(TransitionEffect.translate({ y: '100%' }).animation({ duration: 360, curve: Curve.EaseOut }))
+          .transition(TransitionEffect.translate({ y: '100%' }).animation({ duration: 280, curve: Curve.EaseOut }))
       }
       if (Playback.current !== null && Ui.immersive) {
         ImmersiveLyrics()

@@ -33,7 +33,12 @@ const { readTags } = await import(`${out}/Tags.mjs`);
 const { cleanTag, coverScore, exportName } = await import(`${out}/TagText.mjs`);
 const { PlayOrder } = await import(`${out}/PlayOrder.mjs`);
 
-const { discFocus, nearestAlbum } = await import(`${out}/CoverMotion.mjs`);
+const { discFocus, nearestAlbum, shouldCollapse } = await import(`${out}/CoverMotion.mjs`);
+assert.equal(shouldCollapse(120, 0), true);
+assert.equal(shouldCollapse(30, 900), true);
+assert.equal(shouldCollapse(5, 900), false);
+assert.equal(shouldCollapse(60, 100), false);
+assert.equal(shouldCollapse(160, -900), false);
 assert.equal(discFocus(2, 2), 1);
 assert.equal(discFocus(2.25, 2), 0.5);
 assert.equal(discFocus(1.75, 2), 0.5);

@@ -1,3 +1,4 @@
+import { shouldCollapse } from '../core/CoverMotion';
 import { AVCastPicker } from '@kit.AVSessionKit';
 import { RepeatMode } from '../core/PlayOrder';
 import { Library } from '../library/Library';
@@ -163,6 +164,20 @@ export struct NowPlaying {
     return Library.favorites.has(Playback.current?.id ?? '');
   }
 
+  private resetPull(): void {
+    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
+      this.drag = 0;
+    });
+  }
+
+  private finishPull(event: GestureEvent): void {
+    if (shouldCollapse(event.offsetY, event.velocityY)) {
+      Ui.nowPlaying = false;
+    } else {
+      this.resetPull();
+    }
+  }
+
   private show(pane: Pane): void {
     this.getUIContext().animateTo({ duration: 300 }, () => {
       this.pane = this.pane === pane ? Pane.COVER : pane;
@@ -202,6 +217,14 @@ export struct NowPlaying {
     }
     .width('100%')
     .padding({ top: 8, bottom: 8 })
+    .gesture(
+      PanGesture({ direction: PanDirection.Down, distance: 6 })
+        .onActionUpdate((event: GestureEvent) => {
+          this.drag = Math.max(0, event.offsetY);
+        })
+        .onActionEnd((event: GestureEvent) => this.finishPull(event))
+        .onActionCancel(() => this.resetPull())
+    )
   }
 
   build() {
@@ -219,6 +242,14 @@ export struct NowPlaying {
         }
         .width('100%')
         .height(44)
+        .gesture(
+          PanGesture({ direction: PanDirection.Down, distance: 6 })
+            .onActionUpdate((event: GestureEvent) => {
+              this.drag = Math.max(0, event.offsetY);
+            })
+            .onActionEnd((event: GestureEvent) => this.finishPull(event))
+            .onActionCancel(() => this.resetPull())
+        )
 
         Column() {
           if (this.pane === Pane.COVER) {
@@ -236,6 +267,14 @@ export struct NowPlaying {
             .width('100%')
             .height('100%')
             .justifyContent(FlexAlign.Center)
+            .gesture(
+              PanGesture({ direction: PanDirection.Down, distance: 6 })
+                .onActionUpdate((event: GestureEvent) => {
+                  this.drag = Math.max(0, event.offsetY);
+                })
+                .onActionEnd((event: GestureEvent) => this.finishPull(event))
+                .onActionCancel(() => this.resetPull())
+            )
             .transition(TransitionEffect.OPACITY)
           } else {
             Column() {
@@ -340,22 +379,5 @@ export struct NowPlaying {
     .borderRadius(this.drag > 1 ? 24 : 0)
     .clip(true)
     .translate({ y: this.drag })
-    .gesture(
-      PanGesture({ direction: PanDirection.Down, distance: 10 })
-        .onActionUpdate((event: GestureEvent) => {
-          if (this.pane === Pane.COVER) {
-            this.drag = Math.max(0, event.offsetY);
-          }
-        })
-        .onActionEnd(() => {
-          if (this.drag > 140) {
-            Ui.nowPlaying = false;
-          } else {
-            this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
-              this.drag = 0;
-            });
-          }
-        })
-    )
   }
 }
