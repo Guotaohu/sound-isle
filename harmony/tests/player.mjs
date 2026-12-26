@@ -239,6 +239,10 @@ Playback.play([singles.tracks[1]]);
 await sleep(100);
 assert.equal(Playback.lyricOffset, 0.5);
 
+await Playback.retryLyrics();
+assert.equal(Playback.lyricOffset, 0.5);
+assert.ok(Playback.lyrics !== null);
+
 // Taken out and brought back.
 Library.hide(singles.tracks[0].id);
 assert.equal(Library.snapshot.tracks.length, 9);

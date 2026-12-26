@@ -79,12 +79,23 @@ export class LyricsStore {
     }
     try {
       const found = await MusicServices.autoLyrics(track.title, track.artist, track.album, track.duration / 1000);
+      if (!Prefs.autoLyrics || Files.exists(LyricsStore.path(track.id, '.json'))) {
+        return LyricsStore.local(track);
+      }
       if (found !== null) {
         LyricsStore.keep(track.id, found);
       } else {
         Files.writeText(miss, '' + Date.now());
       }
       return found;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static async retry(track: Track): Promise<Lyrics | null> {
+    try {
+      return await MusicServices.autoLyrics(track.title, track.artist, track.album, track.duration / 1000);
     } catch (_) {
       return null;
     }

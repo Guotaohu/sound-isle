@@ -814,12 +814,26 @@ class PlaybackModel {
     }
   }
 
-  /** Forgets the kept lyrics and looks again. */
-  retryLyrics(): void {
-    if (this.current !== null) {
-      LyricsStore.forget(this.current.id);
-      this.loadLyrics();
+  async retryLyrics(): Promise<void> {
+    const track = this.current;
+    if (track === null) {
+      return;
     }
+    if (!Prefs.autoLyrics) {
+      this.notice = '请先在设置中开启自动搜索歌词';
+      return;
+    }
+    const turn = ++this.lyricsTurn;
+    const found = await LyricsStore.retry(track);
+    if (turn !== this.lyricsTurn) {
+      return;
+    }
+    if (found !== null && Prefs.autoLyrics) {
+      LyricsStore.keep(track.id, found);
+    } else {
+      this.notice = '未找到匹配的歌词';
+    }
+    await this.loadLyrics();
   }
 
   // Last session
