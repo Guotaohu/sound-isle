@@ -166,6 +166,7 @@ class PlaybackModel {
   }
 
   pause(): void {
+    this.resumeAfterInterrupt = false;
     this.pausedByPerson = true;
     this.setPlaying(false);
     if (!this.pumping && this.player?.state === 'playing') {
@@ -276,15 +277,22 @@ class PlaybackModel {
 
   /** Drag to reorder; places are counted from the next song. */
   moveUpcoming(from: number, to: number): void {
+    if (from < 0 || from >= this.upNext.length || to < 0 || to >= this.upNext.length || from === to) {
+      return;
+    }
     this.order.move(this.index, from, to);
     this.refreshNext();
   }
 
   clearUpcoming(): void {
     if (this.current !== null) {
-      this.queue = [this.current];
-      this.index = 0;
-      this.order.build(1, 0, false);
+      const history = this.order.history(this.index);
+      if (history.length === 0) {
+        return;
+      }
+      this.queue = history.map((i: number) => this.queue[i]);
+      this.index = history.length - 1;
+      this.order.build(history.length, this.index, false);
       this.refreshNext();
       this.save();
     }
@@ -620,6 +628,7 @@ class PlaybackModel {
     if (event.hintType === audio.InterruptHint.INTERRUPT_HINT_PAUSE) {
       // A call or another app: go on afterwards, unless the person had paused already.
       this.resumeAfterInterrupt = !this.pausedByPerson;
+      this.setPlaying(false);
     } else if (event.hintType === audio.InterruptHint.INTERRUPT_HINT_STOP) {
       this.resumeAfterInterrupt = false;
       this.setPlaying(false);

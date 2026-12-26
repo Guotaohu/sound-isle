@@ -51,6 +51,10 @@ export class PlayOrder {
     return wrap && this.order.length > 0 ? this.order[this.order.length - 1] : -1;
   }
 
+  history(current: number): number[] {
+    return this.order.slice(0, this.order.indexOf(current) + 1);
+  }
+
   upNext(current: number): number[] {
     return this.order.slice(this.order.indexOf(current) + 1);
   }

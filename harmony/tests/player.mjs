@@ -167,6 +167,14 @@ player.fire('audioInterrupt', { hintType: 1 });
 await sleep(50);
 assert.ok(Playback.isPlaying);
 
+// A manual pause during an interruption must override the pending resume.
+player.fire('audioInterrupt', { hintType: 2 });
+player.set('paused');
+Playback.pause();
+player.fire('audioInterrupt', { hintType: 1 });
+await sleep(50);
+assert.equal(Playback.isPlaying, false);
+
 // A file that can't be played is skipped; a queue with only that file stops.
 const broken = snap.tracks.find((t) => t.data.file === 'broken.mp3');
 Playback.play([broken, singles.tracks[0]]);
@@ -205,6 +213,8 @@ assert.deepEqual(names(), ['歌3', '乙', '歌2', '甲']);
 Playback.next();
 assert.equal(Playback.current.title, '歌3');
 Playback.clearUpcoming();
+assert.deepEqual(Playback.queue.map(t => t.title), [album.tracks[0].title, '歌3']);
+assert.equal(Playback.index, 1);
 assert.deepEqual(names(), []);
 assert.equal(Playback.current.title, '歌3');
 
