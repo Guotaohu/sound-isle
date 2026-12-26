@@ -113,7 +113,8 @@ sleep 1
 tap "^\|歌词$"
 shot 09-lyrics 5
 # The top handle remains draggable with lyrics open.
-adb shell input swipe 540 145 540 1350 500
+adb shell input swipe 540 188 540 1350 500
+shot 09a-lyrics-collapsed 1
 sleep 1
 tap "^\|迷你播放器$" || failed=1
 sleep 1
