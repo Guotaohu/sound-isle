@@ -320,7 +320,8 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard safeToWrite else { return }
         saveTask?.cancel()
         saveTask = nil
-        try? LibraryDisk.write(tracks)
+        saveGeneration += 1
+        try? writer.writeNow(tracks, generation: saveGeneration)
     }
 
     func chooseMusic(folders: Bool = false) {
@@ -625,7 +626,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func clearUpcoming() {
         let keep = PlaybackPlan.history(queue, through: currentID)
         queue = keep
-        originalQueue = shuffling ? originalQueue.filter(Set(keep).contains) : keep
+        originalQueue = keep
     }
 
     /// Drag to reorder the songs after the current one.
@@ -1131,9 +1132,19 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 }
 
 /// Writes the library file one save at a time, and skips a save that is older than one already written.
-actor LibraryWriter {
+final class LibraryWriter: @unchecked Sendable {
+    private let lock = NSLock()
     private var written = 0
-    func write(_ tracks: [Track], generation: Int) throws {
+    func write(_ tracks: [Track], generation: Int) async throws {
+        try await Task.detached(priority: .utility) {
+            try self.writeNow(tracks, generation: generation)
+        }.value
+    }
+
+    // The final synchronous save must also serialize with any outstanding background writes.
+    func writeNow(_ tracks: [Track], generation: Int) throws {
+        lock.lock()
+        defer { lock.unlock() }
         guard generation > written else { return }
         try LibraryDisk.write(tracks)
         written = generation

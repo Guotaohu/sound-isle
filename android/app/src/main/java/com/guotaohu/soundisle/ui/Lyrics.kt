@@ -104,7 +104,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -337,8 +337,10 @@ fun LyricsSearchDialog(track: Track, onDone: () -> Unit) {
     var note by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
+    var selectionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun search() {
+        selectionJob?.cancel()
         searchJob?.cancel()
         val term = query
         results = emptyList()
@@ -346,14 +348,21 @@ fun LyricsSearchDialog(track: Track, onDone: () -> Unit) {
         note = null
         searchJob = scope.launch {
             val domestic = Prefs.domesticFirst.value
-            val a = async { runCatching { MusicServices.searchLrclib(term) }.getOrNull()?.sortedByDescending { it.synced } }
-            val b = async { runCatching { MusicServices.searchNetease(term) }.getOrNull() }
-            val first = if (domestic) b else a
-            val second = if (domestic) a else b
-            results = first.await().orEmpty()
-            results = results + second.await().orEmpty()
-            val lrclib = a.await()
-            val netease = b.await()
+            var lrclib: List<LyricCandidate>? = null
+            var netease: List<LyricCandidate>? = null
+            fun publish() {
+                results = if (domestic) netease.orEmpty() + lrclib.orEmpty() else lrclib.orEmpty() + netease.orEmpty()
+            }
+            val first = launch {
+                lrclib = runCatching { MusicServices.searchLrclib(term) }.getOrNull()?.sortedByDescending { it.synced }
+                if (isActive) publish()
+            }
+            val second = launch {
+                netease = runCatching { MusicServices.searchNetease(term) }.getOrNull()
+                if (isActive) publish()
+            }
+            first.join()
+            second.join()
             note = when {
                 lrclib == null && netease == null -> "暂时无法连接歌词服务"
                 results.isEmpty() -> "没有找到，换个关键词试试"
@@ -391,8 +400,10 @@ fun LyricsSearchDialog(track: Track, onDone: () -> Unit) {
                         items(results) { c ->
                             Column(
                                 Modifier.fillMaxWidth().clickable {
-                                    scope.launch {
+                                    selectionJob?.cancel()
+                                    selectionJob = scope.launch {
                                         val lyrics = runCatching { MusicServices.resolve(c) }.getOrNull()
+                                        if (!isActive) return@launch
                                         if (lyrics != null) {
                                             Playback.useLyrics(track, lyrics.copy(source = c.source))
                                             onDone()

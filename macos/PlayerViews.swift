@@ -371,6 +371,7 @@ struct LyricsLookup: View {
     @State private var matches: [LyricMatch] = []
     @State private var netease: [NeteaseSong] = []
     @State private var loadingNetease: Int?
+    @State private var selection: Task<Void, Never>?
     @State private var problem: String?
     @State private var waiting = false
     @State private var request: Task<Void, Never>?
@@ -404,14 +405,16 @@ struct LyricsLookup: View {
             Text("仅将搜索词发送给 LRCLIB 和网易云音乐。").foregroundStyle(.secondary).font(.caption)
         }
         .padding(18).frame(width: 540, height: 470)
-        .onAppear { search() }.onDisappear { request?.cancel() }
+        .onAppear { search() }.onDisappear { request?.cancel(); selection?.cancel() }
     }
 
     private func neteaseRow(_ song: NeteaseSong) -> some View {
         Button {
+            selection?.cancel()
             loadingNetease = song.id
-            Task {
+            selection = Task {
                 let lyrics = try? await MusicServices.shared.neteaseLyrics(id: song.id)
+                guard !Task.isCancelled else { return }
                 loadingNetease = nil
                 if let lyrics { store.setLyrics(lyrics, for: track.id); dismiss() }
                 else { problem = "这首歌在网易云音乐上没有歌词。" }
@@ -452,41 +455,41 @@ struct LyricsLookup: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
         request?.cancel()
+        selection?.cancel()
+        loadingNetease = nil
         waiting = true
         problem = nil
         matches = []
         netease = []
-        request = Task {
-            async let fromNetease = try? MusicServices.shared.neteaseSearch(term)
-            async let fromLRCLIB = MusicServices.shared.searchLyrics(term)
-            let domestic = MusicServices.domesticFirst
-            if domestic {
-                let preferred = await fromNetease ?? []
-                guard !Task.isCancelled else { return }
-                netease = preferred
-            }
-            do {
-                let found = try await fromLRCLIB
-                guard !Task.isCancelled else { return }
-                func score(_ item: LyricMatch) -> Double {
-                    var total = item.syncedLyrics?.isEmpty == false ? 8.0 : 0
-                    if identity(item.trackName) == identity(track.title) { total += 12 }
-                    if identity(item.artistName) == identity(track.artist) { total += 8 }
-                    if let duration = item.duration, track.duration > 0 { total += max(0, 7 - abs(duration - track.duration)) }
-                    return total
-                }
-                matches = found.sorted { score($0) > score($1) }
-            } catch {
-                guard !Task.isCancelled else { return }
-                problem = error.localizedDescription
-            }
-            let others = await fromNetease ?? []
+        request = Task { @MainActor in
+            async let first = fetchNetease(term)
+            async let second = fetchLRCLIB(term)
+            let (neteaseOK, lrclibOK) = await (first, second)
             guard !Task.isCancelled else { return }
-            netease = others
-            if matches.isEmpty && netease.isEmpty { problem = "没有匹配的歌词，可以换个关键词。" }
-            else if !matches.isEmpty || !netease.isEmpty { problem = nil }
+            if matches.isEmpty && netease.isEmpty {
+                problem = neteaseOK || lrclibOK ? "没有匹配的歌词，可以换个关键词。" : "暂时无法连接歌词服务。"
+            }
             waiting = false
         }
+    }
+
+    @MainActor private func fetchNetease(_ term: String) async -> Bool {
+        guard let found = try? await MusicServices.shared.neteaseSearch(term), !Task.isCancelled else { return false }
+        netease = found
+        return true
+    }
+
+    @MainActor private func fetchLRCLIB(_ term: String) async -> Bool {
+        guard let found = try? await MusicServices.shared.searchLyrics(term), !Task.isCancelled else { return false }
+        func score(_ item: LyricMatch) -> Double {
+            var total = item.syncedLyrics?.isEmpty == false ? 8.0 : 0
+            if identity(item.trackName) == identity(track.title) { total += 12 }
+            if identity(item.artistName) == identity(track.artist) { total += 8 }
+            if let duration = item.duration, track.duration > 0 { total += max(0, 7 - abs(duration - track.duration)) }
+            return total
+        }
+        matches = found.sorted { score($0) > score($1) }
+        return true
     }
 }
 

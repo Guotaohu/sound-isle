@@ -275,7 +275,10 @@ object Playback {
     }
 
     fun remove(queueIndex: Int) {
-        if (queueIndex in 0 until player.mediaItemCount && queueIndex != player.currentMediaItemIndex) player.removeMediaItem(queueIndex)
+        if (queueIndex in 0 until player.mediaItemCount && queueIndex != player.currentMediaItemIndex) {
+            player.removeMediaItem(queueIndex)
+            saveSession()
+        }
     }
 
     /** Drag to reorder the songs still to come; places are counted from the next song. */
@@ -289,16 +292,25 @@ object Playback {
             setOrder(order)
         } else {
             player.moveMediaItem(upcoming[from], upcoming[to])
+            saveSession()
             orderTurn++
         }
     }
 
     fun clearUpcoming() {
         val now = player.currentMediaItemIndex
-        if (player.mediaItemCount == 0) return
+        if (now !in 0 until player.mediaItemCount) return
+        if (!player.shuffleModeEnabled) {
+            player.removeMediaItems(now + 1, player.mediaItemCount)
+            saveSession()
+            return
+        }
+        // Keep the playing MediaItem in place. Reinsert its predecessors in playback order.
+        val history = previousIndices(playOrder(), now).map { player.getMediaItemAt(it) }
         player.removeMediaItems(now + 1, player.mediaItemCount)
         player.removeMediaItems(0, now)
-        saveSession()
+        if (history.isNotEmpty()) player.addMediaItems(0, history)
+        setOrder((0..history.size).toList())
     }
 
     fun toggleShuffle() { player.shuffleModeEnabled = !player.shuffleModeEnabled }
@@ -430,7 +442,7 @@ object Playback {
             val ids = runCatching { JSONArray(raw) }.getOrNull() ?: return@launch
             val savedIndex = Prefs.long("session.index").toInt()
             val savedId = ids.optString(savedIndex)
-            val tracks = (0 until ids.length()).mapNotNull { byId[ids.getString(it)] }
+            val tracks = (0 until ids.length()).mapNotNull { byId[ids.optString(it)] }
             if (tracks.isEmpty() || player.mediaItemCount > 0) return@launch
             val start = tracks.indexOfFirst { it.id == savedId }.coerceAtLeast(0)
             // A song that had played to its end starts again, instead of ending at once.

@@ -221,17 +221,22 @@ object Library {
         coverJob = scope.launch {
             delay(2500)
             var changed = false
+            val deferred = mutableSetOf<String>()
             while (Prefs.albumCoversOnline.value) {
                 val album = snapshot.value.albums.firstOrNull {
-                    it.artwork == null && it.id !in _covers.value && it.name != com.guotaohu.soundisle.core.UNKNOWN_ALBUM
+                    it.id !in deferred && it.artwork == null && it.id !in _covers.value && it.name != com.guotaohu.soundisle.core.UNKNOWN_ALBUM
                 } ?: break
                 val path = try {
-                    val address = MusicServices.albumCover(album.name, album.artist)
-                    val bytes = address?.let { MusicServices.download(it) }
                     val file = File(coverDir, Scanner.id(album.id, null) + ".jpg")
-                    if (bytes != null && withContext(Dispatchers.IO) { Images.save(bytes, file) }) file.absolutePath else ""
+                    val saved = MusicServices.albumCover(album.name, album.artist) { bytes ->
+                        withContext(Dispatchers.IO) { Images.save(bytes, file) }
+                    }
+                    if (saved) file.absolutePath else ""
                 } catch (_: MusicServices.Unreachable) {
-                    break
+                    deferred.add(album.id)
+                    if (deferred.size >= 3) break
+                    delay(300)
+                    continue
                 }
                 _covers.value = _covers.value + (album.id to path)
                 changed = true
@@ -247,17 +252,22 @@ object Library {
         photoJob = scope.launch {
             delay(4000)
             var changed = false
+            val deferred = mutableSetOf<String>()
             while (Prefs.artistPhotosOnline.value) {
                 val artist = snapshot.value.artists.firstOrNull {
-                    !it.hasPhoto && it.id !in _photos.value && it.name != com.guotaohu.soundisle.core.UNKNOWN_ARTIST
+                    it.id !in deferred && !it.hasPhoto && it.id !in _photos.value && it.name != com.guotaohu.soundisle.core.UNKNOWN_ARTIST
                 } ?: break
                 val path = try {
-                    val address = MusicServices.artistPhoto(artist.name)
-                    val bytes = address?.let { MusicServices.download(it) }
                     val file = File(photoDir, Scanner.id(artist.id, null) + ".jpg")
-                    if (bytes != null && withContext(Dispatchers.IO) { Images.save(bytes, file, limit = 600) }) file.absolutePath else ""
+                    val saved = MusicServices.artistPhoto(artist.name) { bytes ->
+                        withContext(Dispatchers.IO) { Images.save(bytes, file, limit = 600) }
+                    }
+                    if (saved) file.absolutePath else ""
                 } catch (_: MusicServices.Unreachable) {
-                    break
+                    deferred.add(artist.id)
+                    if (deferred.size >= 3) break
+                    delay(300)
+                    continue
                 }
                 _photos.value = _photos.value + (artist.id to path)
                 changed = true

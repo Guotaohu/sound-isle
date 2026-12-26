@@ -86,8 +86,10 @@ object MusicServices {
         if (System.currentTimeMillis() < lrclibRetry) throw Unreachable("歌词服务暂时限流，请稍后重试。")
         val (status, body) = get("https://lrclib.net/api/search?" + query("q" to term))
         if (status != 200) throw Unreachable("歌词服务暂时不可用。")
-        val array = JSONArray(body)
-        return (0 until array.length()).mapNotNull { lrclibCandidate(array.getJSONObject(it)) }
+        val array = try { JSONArray(body) } catch (_: org.json.JSONException) {
+            throw Unreachable("歌词服务返回了无法识别的数据。")
+        }
+        return (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(::lrclibCandidate) }
     }
 
     private fun lrclibCandidate(o: JSONObject): LyricCandidate? {
@@ -124,11 +126,11 @@ object MusicServices {
         if (status != 200) throw Unreachable("网易云音乐暂时不可用。")
         val songs = runCatching { JSONObject(body).optJSONObject("result")?.optJSONArray("songs") }.getOrNull()
             ?: return emptyList()
-        return (0 until songs.length()).map { i ->
-            val s = songs.getJSONObject(i)
+        return (0 until songs.length()).mapNotNull { i ->
+            val s = songs.optJSONObject(i) ?: return@mapNotNull null
             val artists = s.optJSONArray("artists")
             val artistName = if (artists == null) "" else
-                (0 until artists.length()).mapNotNull { artists.getJSONObject(it).optString("name").takeIf { n -> n.isNotEmpty() } }
+                (0 until artists.length()).mapNotNull { artists.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotEmpty() } }
                     .joinToString(" / ")
             LyricCandidate(
                 title = s.optString("name"), artist = artistName,
@@ -280,7 +282,7 @@ object MusicServices {
             query("term" to term, "entity" to "album", "limit" to "25", "country" to country))
         if (status != 200) throw Unreachable("iTunes 暂时不可用。")
         val results = runCatching { JSONObject(body).getJSONArray("results") }.getOrNull() ?: return null
-        return (0 until results.length()).map { results.getJSONObject(it) }
+        return (0 until results.length()).mapNotNull { results.optJSONObject(it) }
             .filter { TextKeys.sameName(it.optString("collectionName"), album) && TextKeys.sameArtist(it.optString("artistName"), artist) }
             .mapNotNull { it.optString("releaseDate").take(4).toIntOrNull() }
             .minOrNull()
@@ -299,9 +301,9 @@ object MusicServices {
         val (status, body) = get("https://musicbrainz.org/ws/2/release-group/?" + query("query" to q, "fmt" to "json", "limit" to "10"))
         if (status != 200) throw Unreachable("MusicBrainz 暂时不可用。")
         val groups = runCatching { JSONObject(body).getJSONArray("release-groups") }.getOrNull() ?: return null
-        return (0 until groups.length()).map { groups.getJSONObject(it) }.filter { g ->
+        return (0 until groups.length()).mapNotNull { groups.optJSONObject(it) }.filter { g ->
             val credits = g.optJSONArray("artist-credit")
-            val names = if (credits == null) emptyList() else (0 until credits.length()).map { credits.getJSONObject(it).optString("name") }
+            val names = if (credits == null) emptyList() else (0 until credits.length()).mapNotNull { credits.optJSONObject(it)?.optString("name") }
             g.optInt("score") >= 80 && TextKeys.sameName(g.optString("title"), album) &&
                 (artist == UNKNOWN_ARTIST || names.any { TextKeys.sameArtist(it, artist) })
         }.mapNotNull { it.optString("first-release-date").take(4).toIntOrNull() }.minOrNull()
@@ -310,16 +312,28 @@ object MusicServices {
     // MARK: Pictures
 
     /** The bytes of a picture, or null when it can't be had (too big, not found). Throws [Unreachable] offline. */
-    suspend fun download(address: String): ByteArray? = withContext(Dispatchers.IO) {
-        val connection = URL(address).openConnection() as HttpURLConnection
+    private suspend fun download(address: String): ByteArray? = withContext(Dispatchers.IO) {
+        val url = try { URL(address) } catch (_: IOException) { return@withContext null }
+        if (url.protocol != "https") return@withContext null
+        val connection = url.openConnection() as HttpURLConnection
         try {
-            connection.connectTimeout = 12_000
-            connection.readTimeout = 20_000
+            connection.connectTimeout = if (Prefs.domesticFirst.value) 2500 else 12_000
+            connection.readTimeout = if (Prefs.domesticFirst.value) 6000 else 20_000
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("User-Agent", AGENT)
             if (connection.responseCode !in 200..299) return@withContext null
             if (connection.contentLengthLong > 15_000_000) return@withContext null
-            connection.inputStream.use { it.readBytes() }.takeIf { it.size in 1..15_000_000 }
+            connection.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(16384)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (out.size() + count > 15_000_000) return@withContext null
+                    out.write(buffer, 0, count)
+                }
+                if (out.size() == 0) null else out.toByteArray()
+            }
         } catch (e: IOException) {
             throw Unreachable(e.message ?: "network")
         } finally {
@@ -332,31 +346,14 @@ object MusicServices {
      * then MusicBrainz with the Cover Art Archive. Only real matches count: the album name must match,
      * and the singer too when known. Null when unsure; throws [Unreachable] only when nothing could be reached.
      */
-    suspend fun albumCover(album: String, artist: String): String? {
-        var reached = false
-        val domestic = Prefs.domesticFirst.value
-        suspend fun localMatch(): String? = try {
-            neteaseCover(album, artist).also { reached = true }
-        } catch (_: Unreachable) { null }
-        if (domestic) localMatch()?.let { return it }
-        val han = TextKeys.hasHan(album + artist)
-        for (country in stores(han)) {
-            try {
-                val found = iTunesCover(album, artist, country)
-                reached = true
-                if (found != null) return found
-            } catch (_: Unreachable) {
-            }
+    suspend fun albumCover(album: String, artist: String, save: suspend (ByteArray) -> Boolean): Boolean {
+        val sources = mutableListOf<suspend () -> String?>()
+        for (country in stores(TextKeys.hasHan(album + artist))) {
+            sources.add { iTunesCover(album, artist, country) }
         }
-        if (!domestic) localMatch()?.let { return it }
-        try {
-            val found = musicBrainzCover(album, artist)
-            reached = true
-            if (found != null) return found
-        } catch (_: Unreachable) {
-        }
-        if (!reached) throw Unreachable("暂时无法联网查找封面。")
-        return null
+        sources.add(if (Prefs.domesticFirst.value) 0 else sources.size) { neteaseCover(album, artist) }
+        sources.add { musicBrainzCover(album, artist) }
+        return firstPicture(sources, ::download, save)
     }
 
     private suspend fun iTunesCover(album: String, artist: String, country: String): String? {
@@ -365,7 +362,7 @@ object MusicServices {
             query("term" to term, "entity" to "album", "limit" to "25", "country" to country))
         if (status != 200) throw Unreachable("iTunes 暂时不可用。")
         val results = runCatching { JSONObject(body).getJSONArray("results") }.getOrNull() ?: return null
-        val item = (0 until results.length()).map { results.getJSONObject(it) }.firstOrNull {
+        val item = (0 until results.length()).mapNotNull { results.optJSONObject(it) }.firstOrNull {
             TextKeys.sameName(it.optString("collectionName"), album) && TextKeys.sameArtist(it.optString("artistName"), artist)
         } ?: return null
         val small = item.optString("artworkUrl100").takeIf { it.isNotEmpty() } ?: return null
@@ -380,7 +377,7 @@ object MusicServices {
         val albums = runCatching { JSONObject(body).optJSONObject("result")?.optJSONArray("albums") }.getOrNull() ?: return emptyList()
         val matches = mutableListOf<JSONObject>()
         for (i in 0 until albums.length()) {
-            val a = albums.getJSONObject(i)
+            val a = albums.optJSONObject(i) ?: continue
             val singer = a.optJSONObject("artist")?.optString("name") ?: ""
             if (!TextKeys.sameName(a.optString("name"), album) || !TextKeys.sameArtist(singer, artist)) continue
             matches.add(a)
@@ -408,9 +405,9 @@ object MusicServices {
         val (status, body) = get("https://musicbrainz.org/ws/2/release-group/?" + query("query" to q, "fmt" to "json", "limit" to "10"))
         if (status != 200) throw Unreachable("MusicBrainz 暂时不可用。")
         val groups = runCatching { JSONObject(body).getJSONArray("release-groups") }.getOrNull() ?: return null
-        val group = (0 until groups.length()).map { groups.getJSONObject(it) }.firstOrNull { g ->
+        val group = (0 until groups.length()).mapNotNull { groups.optJSONObject(it) }.firstOrNull { g ->
             val credits = g.optJSONArray("artist-credit")
-            val names = if (credits == null) emptyList() else (0 until credits.length()).map { credits.getJSONObject(it).optString("name") }
+            val names = if (credits == null) emptyList() else (0 until credits.length()).mapNotNull { credits.optJSONObject(it)?.optString("name") }
             g.optInt("score") >= 80 && TextKeys.sameName(g.optString("title"), album) &&
                 (artist == UNKNOWN_ARTIST || names.any { TextKeys.sameArtist(it, artist) })
         } ?: return null
@@ -421,25 +418,13 @@ object MusicServices {
      * Where to find a photo of a singer or band: Wikipedia and NetEase in preference order.
      * Only pages about musicians whose title is the name count; NetEase only when the name is the same.
      */
-    suspend fun artistPhoto(name: String): String? {
-        val han = TextKeys.hasHan(name)
-        var reached = false
-        val domestic = Prefs.domesticFirst.value
-        suspend fun localMatch(): String? = try {
-            neteasePhoto(name).also { reached = true }
-        } catch (_: Unreachable) { null }
-        if (domestic) localMatch()?.let { return it }
-        for (locale in if (han) listOf("zh", "en") else listOf("en", "zh")) {
-            try {
-                val found = wikipediaPhoto(name, locale)
-                reached = true
-                if (found != null) return found
-            } catch (_: Unreachable) {
-            }
+    suspend fun artistPhoto(name: String, save: suspend (ByteArray) -> Boolean): Boolean {
+        val sources = mutableListOf<suspend () -> String?>()
+        for (locale in if (TextKeys.hasHan(name)) listOf("zh", "en") else listOf("en", "zh")) {
+            sources.add { wikipediaPhoto(name, locale) }
         }
-        if (!domestic) localMatch()?.let { return it }
-        if (!reached) throw Unreachable("暂时无法联网查找歌手照片。")
-        return null
+        sources.add(if (Prefs.domesticFirst.value) 0 else sources.size) { neteasePhoto(name) }
+        return firstPicture(sources, ::download, save)
     }
 
     private suspend fun wikipediaPhoto(name: String, locale: String): String? {
@@ -456,7 +441,7 @@ object MusicServices {
         // Wikipedia titles may be in either script: "孫燕姿" is the page for 孙燕姿.
         fun plain(title: String) = TextKeys.identity(title.replace(Regex("\\s*[（(].*$"), "")).replace(" ", "")
         val wanted = TextKeys.identity(name).replace(" ", "")
-        val list = (0 until pages.length()).map { pages.getJSONObject(it) }
+        val list = (0 until pages.length()).mapNotNull { pages.optJSONObject(it) }
             .filter { it.optJSONObject("thumbnail") != null }
             .sortedBy { it.optInt("index", 99) }
         fun isMusic(p: JSONObject) = music.containsMatchIn(p.optString("description"))
@@ -470,7 +455,11 @@ object MusicServices {
             "action" to "query", "format" to "json", "formatversion" to "2", "list" to "search", "srsearch" to term, "srlimit" to "10"))
         if (status != 200) throw Unreachable("百科服务暂时不可用。")
         val found = runCatching { JSONObject(body).optJSONObject("query")?.optJSONArray("search") }.getOrNull() ?: return emptyList()
-        return (0 until found.length()).map { found.getJSONObject(it) }.map { WikiResult(it.getLong("pageid"), it.getString("title")) }
+        return (0 until found.length()).mapNotNull {
+            val item = found.optJSONObject(it) ?: return@mapNotNull null
+            if (item.optLong("pageid") <= 0 || item.optString("title").isBlank()) return@mapNotNull null
+            WikiResult(item.optLong("pageid"), item.optString("title"))
+        }
     }
 
     /** The introduction of an article; null when it has none. */
@@ -491,7 +480,7 @@ object MusicServices {
         if (status != 200) throw Unreachable("网易云音乐暂时不可用。")
         val artists = runCatching { JSONObject(body).optJSONObject("result")?.optJSONArray("artists") }.getOrNull() ?: return null
         for (i in 0 until artists.length()) {
-            val a = artists.getJSONObject(i)
+            val a = artists.optJSONObject(i) ?: continue
             if (TextKeys.comparable(a.optString("name")) != TextKeys.comparable(name)) continue
             val pic = listOf("img1v1Url", "picUrl").map { a.optString(it) }
                 .firstOrNull { it.startsWith("http") && !it.contains("5639395138885805") } ?: continue
@@ -507,13 +496,15 @@ object MusicServices {
         val (status, body) = get("https://api.github.com/repos/Guotaohu/sound-isle/releases?per_page=30",
             mapOf("Accept" to "application/vnd.github+json"))
         if (status != 200) throw Unreachable("暂时无法检查更新。")
-        val releases = JSONArray(body)
+        val releases = try { JSONArray(body) } catch (_: org.json.JSONException) {
+            throw Unreachable("更新服务返回了无法识别的数据。")
+        }
         for (i in 0 until releases.length()) {
-            val r = releases.getJSONObject(i)
+            val r = releases.optJSONObject(i) ?: continue
             val tag = r.optString("tag_name")
             if (!tag.startsWith("android-v") || r.optBoolean("draft") || r.optBoolean("prerelease")) continue
             val assets = r.optJSONArray("assets")
-            val apk = assets?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optString("name").endsWith(".apk") } }
+            val apk = assets?.let { a -> (0 until a.length()).map { a.optJSONObject(it) }.filterNotNull().firstOrNull { it.optString("name").endsWith(".apk") } }
             return AppRelease(tag.removePrefix("android-v"), r.optString("html_url"),
                 apk?.optString("browser_download_url"), apk?.optLong("size") ?: 0L)
         }
