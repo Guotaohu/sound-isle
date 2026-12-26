@@ -1,6 +1,5 @@
 package com.guotaohu.soundisle.ui
 
-import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.compose.foundation.background
@@ -13,6 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -38,16 +42,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.guotaohu.soundisle.BuildConfig
 import com.guotaohu.soundisle.Prefs
 import com.guotaohu.soundisle.library.Library
-import com.guotaohu.soundisle.net.MusicServices
 import com.guotaohu.soundisle.playback.Playback
 import com.guotaohu.soundisle.update.UpdateState
 import com.guotaohu.soundisle.update.Updater
@@ -58,8 +59,24 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
     val scope = rememberCoroutineScope()
     val folders by Library.folders.collectAsState()
-    val snapshot by Library.snapshot.collectAsState()
+    var showInfo by remember { mutableStateOf(false) }
     val scan by Library.scan.collectAsState()
+
+    if (showInfo) {
+        val snapshot by Library.snapshot.collectAsState()
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            title = { Text("声屿 " + BuildConfig.VERSION_NAME) },
+            text = {
+                Column {
+                    Text("${snapshot.tracks.size} 首歌曲 · ${snapshot.albums.size} 张专辑 · ${snapshot.artists.size} 位歌手")
+                    Spacer(Modifier.height(16.dp))
+                    Text("音频解码使用 FFmpeg（LGPL 2.1+）")
+                }
+            },
+            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("关闭") } },
+        )
+    }
 
     Column(Modifier.fillMaxSize()) {
         BackBar(nav, "设置")
@@ -83,10 +100,9 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
                     Line()
                     Action("找回移出的 ${hidden.size} 首歌曲", null) { Library.showHidden() }
                 }
-                Note("${snapshot.tracks.size} 首歌曲 · ${snapshot.albums.size} 张专辑 · ${snapshot.artists.size} 位歌手。音乐文件不会被移动或修改，声屿只记住它们的位置。")
             }
             Group("播放") {
-                Toggle("打开时回到上次播放的歌曲", "resumeLastTrack", Prefs.resumeLastTrack)
+                Toggle("启动时恢复上次播放", "resumeLastTrack", Prefs.resumeLastTrack)
             }
             Group("歌词") {
                 Sizes("播放页歌词字号", "lyricSize", Prefs.lyricSize.floatValue, listOf("小" to 19f, "中" to 22f, "大" to 26f))
@@ -94,41 +110,41 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
                 Sizes("沉浸歌词字号", "immersiveLyricSize", Prefs.immersiveLyricSize.floatValue, listOf("小" to 26f, "中" to 30f, "大" to 36f))
             }
             Group("外观") {
-                Toggle("背景随封面变色", "coverTint", Prefs.coverTint, "播放页、迷你播放条和页面顶部取封面的颜色；关掉后保持纯深色")
+                Toggle("背景随封面变色", "coverTint", Prefs.coverTint)
                 Line()
-                Toggle("沉浸歌词的背景缓慢流动", "flowingBackground", Prefs.flowingBackground, "关掉后背景保持静止，更省电")
+                Toggle("沉浸歌词动态背景", "flowingBackground", Prefs.flowingBackground)
                 Line()
-                Toggle("暂停时画面沉下去", "pauseDim", Prefs.pauseDim, "暂停后背景慢慢变暗、颜色变淡、流动放慢")
+                Toggle("暂停时调暗背景", "pauseDim", Prefs.pauseDim)
                 Line()
-                Toggle("唱片转动有惯性", "discInertia", Prefs.discInertia, "封面流里的唱片，暂停时慢慢停下，播放时慢慢转起来")
+                Toggle("唱片旋转惯性", "discInertia", Prefs.discInertia)
                 Line()
-                Toggle("轻微振动", "haptics", Prefs.haptics, "翻动封面流、调整播放队列时")
+                Toggle("轻微振动", "haptics", Prefs.haptics)
             }
             Group("联网") {
-                Toggle("优先使用国内音乐源", "domesticFirst", Prefs.domesticFirst, "优先从网易云音乐查找歌词、专辑年份、封面和歌手照片，未找到时尝试其他来源。默认按设备时区选择。")
+                Toggle("优先使用国内音乐源", "domesticFirst", Prefs.domesticFirst)
                 Line()
-                Toggle("自动搜索歌词", "autoLyrics", Prefs.autoLyrics, "没有歌词的歌，播放时自动从 LRCLIB 和网易云音乐查找并配上；配错了可以在歌词页重新搜索") {
+                Toggle("自动搜索歌词", "autoLyrics", Prefs.autoLyrics) {
                     if (it) Playback.retryLyrics(manual = false)
                 }
                 Line()
-                Toggle("自动补全专辑年份", "albumYearsOnline", Prefs.albumYearsOnline, "音乐文件里没写年份的专辑，从 iTunes、MusicBrainz 等来源查找；只记在声屿里，不改动音乐文件") {
+                Toggle("自动补全专辑年份", "albumYearsOnline", Prefs.albumYearsOnline) {
                     if (it) Library.findYears(retryMissing = true)
                 }
                 Line()
-                Toggle("自动获取专辑封面", "albumCoversOnline", Prefs.albumCoversOnline, "没有封面的专辑，从 iTunes、网易云音乐和 MusicBrainz 查找；只存在声屿里，不改动音乐文件") {
+                Toggle("自动获取专辑封面", "albumCoversOnline", Prefs.albumCoversOnline) {
                     if (it) Library.findCovers(retryMissing = true)
                 }
                 Line()
-                Toggle("自动获取歌手照片", "artistPhotosOnline", Prefs.artistPhotosOnline, "从维基百科和网易云音乐查找；找不到时用歌手的专辑封面代替") {
+                Toggle("自动获取歌手照片", "artistPhotosOnline", Prefs.artistPhotosOnline) {
                     if (it) Library.findPhotos()
                 }
                 Line()
-                Action("歌手照片不对？清除并重新获取", Icons.Rounded.Refresh) { Library.resetPhotos() }
+                Action("清除并重新获取歌手照片", Icons.Rounded.Refresh) { Library.resetPhotos() }
             }
-            Group("更新") {
-                Toggle("自动检查更新", "checkUpdates", Prefs.checkUpdates, "每天检查一次，有新版本时提示你；在应用里下载后直接安装")
+            Group("版本与更新") {
+                Toggle("自动检查更新", "checkUpdates", Prefs.checkUpdates)
                 Line()
-                Action("当前版本 ${BuildConfig.VERSION_NAME} · 立即检查更新", null) {
+                Action("检查更新 · v${BuildConfig.VERSION_NAME}", null) {
                     scope.launch { Updater.check(manual = true) }
                 }
                 when (Updater.state) {
@@ -137,7 +153,8 @@ fun SettingsScreen(nav: Nav, addFolder: () -> Unit) {
                     is UpdateState.Downloading, is UpdateState.Ready -> Action("查看更新进度", null) { Updater.showing = true }
                     else -> Unit
                 }
-                Note("音频解码使用 FFmpeg（LGPL 2.1+）")
+                Line()
+                Action("关于声屿", null) { showInfo = true }
             }
             Spacer(Modifier.height(140.dp))
         }
@@ -169,19 +186,21 @@ private fun Note(text: String) {
 }
 
 @Composable
-private fun Toggle(title: String, key: String, state: MutableState<Boolean>, note: String? = null, changed: (Boolean) -> Unit = {}) {
+private fun Toggle(title: String, key: String, state: MutableState<Boolean>, changed: (Boolean) -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().clickable { Prefs.set(key, state, !state.value); changed(state.value) }.padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .toggleable(value = state.value, role = Role.Switch) {
+                Prefs.set(key, state, it)
+                changed(it)
+            }
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Palette.text, fontSize = 15.sp)
-            if (note != null) Text(note, color = Palette.tertiary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
-        }
+        Text(title, color = Palette.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
         Switch(
             checked = state.value,
-            onCheckedChange = { Prefs.set(key, state, it); changed(it) },
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Palette.ink, checkedTrackColor = Palette.accent,
                 uncheckedThumbColor = Palette.secondary, uncheckedTrackColor = Color.White.copy(alpha = 0.08f),
