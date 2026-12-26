@@ -52,6 +52,9 @@ FILE "陈奕迅 - 准备中.wav" WAVE
 CUE
 iconv -f UTF-8 -t GB18030 "$tmp/album.cue" > "$out/陈奕迅 - 准备中/陈奕迅 - 准备中.cue"
 
+# Two sheets for the same recording must produce just one set of queue entries.
+cp "$tmp/album.cue" "$out/陈奕迅 - 准备中/backup.cue"
+
 # Formats Android can't play by itself: a CUE album in one WavPack file, and a WMA named "singer - title".
 mkdir -p "$out/解码测试"
 ffmpeg -loglevel error -f lavfi -i "sine=frequency=350:duration=60" -c:a wavpack "$out/解码测试/album.wv"

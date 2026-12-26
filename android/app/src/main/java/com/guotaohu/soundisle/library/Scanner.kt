@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -58,12 +59,16 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
         withContext(Dispatchers.IO) {
             val tracks = mutableListOf<Track>()
             val newCache = HashMap<String, CachedMeta>()
+            val visited = mutableSetOf<Pair<String?, String>>()
             for (tree in trees) {
                 val root = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull() ?: continue
                 val pending = ArrayDeque<Pair<String, String>>()   // document id, folder name
                 pending += root to (root.substringAfterLast('/').substringAfterLast(':'))
                 while (pending.isNotEmpty()) {
+                    ensureActive()
                     val (folderId, folderName) = pending.removeFirst()
+                    // Parent and child folders may both have been granted to the app.
+                    if (!visited.add(tree.authority to folderId)) continue
                     val files = mutableListOf<Entry>()
                     list(tree, folderId) { docId, name, mime, size, modified ->
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
@@ -75,7 +80,7 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
                     if (files.isNotEmpty()) tracks += folder(files, folderName, cache, newCache)
                 }
             }
-            tracks to newCache
+            tracks.distinctBy { it.id } to newCache
         }
 
     private fun list(tree: Uri, folderId: String, each: (String, String, String, Long, Long) -> Unit) {
@@ -135,7 +140,7 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
             sheet.files.forEachIndexed { index, file ->
                 val target = audioFor(file.name, cueEntry, audio, sheet.files.size == 1) ?: return@forEachIndexed
                 val base = bases[target] ?: return@forEachIndexed
-                consumed += target.uri
+                if (!consumed.add(target.uri)) return@forEachIndexed
                 val disc = sheet.disc ?: CueSheet.discNumber(cueEntry.stem) ?: CueSheet.discNumber(folderName)
                     ?: if (sheet.files.size > 1) index + 1 else null
                 result += split(sheet, file, base, disc, lyrics)

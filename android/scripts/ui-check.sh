@@ -191,13 +191,18 @@ handle="$(python3 - <<'PY'
 import re, xml.etree.ElementTree as ET, subprocess
 subprocess.run('adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml /tmp/ui.xml', shell=True, capture_output=True)
 found = [list(map(int, re.findall(r'\d+', n.get('bounds')))) for n in ET.parse('/tmp/ui.xml').getroot().iter('node') if n.get('content-desc') == '拖动排序']
-if len(found) >= 2:
+if len(found) == 2:
     a, b = found[-1], found[0]
     print((a[0] + a[2]) // 2, (a[1] + a[3]) // 2, (b[0] + b[2]) // 2, (b[1] + b[3]) // 2 - 20)
 PY
 )"
 echo "drag handle: $handle"
-[[ -n "$handle" ]] && adb shell input swipe $handle 1200
+if [[ -n "$handle" ]]; then
+  adb shell input swipe $handle 1200
+else
+  echo "::error::Expected exactly two upcoming tracks from duplicate CUE sheets"
+  failed=1
+fi
 shot 21-queue-dragged 2
 order="$(python3 - <<'PY'
 import re, subprocess

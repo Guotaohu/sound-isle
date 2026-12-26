@@ -296,7 +296,7 @@ object Library {
                 val o = JSONObject(libraryFile.readText())
                 _folders.value = o.optJSONArray("folders")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
                 val tracks = o.optJSONArray("tracks")
-                _tracks.value = tracks?.let { a -> (0 until a.length()).map { Track.fromJson(a.getJSONObject(it)) } } ?: emptyList()
+                _tracks.value = tracks?.let { a -> (0 until a.length()).map { Track.fromJson(a.getJSONObject(it)) }.distinctBy { it.id } } ?: emptyList()
                 // Read again after an update that reads more from the files.
                 val meta = o.optJSONObject("meta").takeIf { o.optInt("version") == VERSION }
                 if (meta != null) {
