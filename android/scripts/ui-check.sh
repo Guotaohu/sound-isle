@@ -151,7 +151,9 @@ tap "^\|设置$"
 shot 13-settings 2
 adb shell input swipe 540 1750 540 400 500
 shot 13b-settings-network 2
-tap "^关于声屿\|"
+adb shell input swipe 540 1750 540 500 450
+sleep 1
+tap "^关于声屿\|" || failed=1
 shot 13c-about 1
 adb shell input keyevent KEYCODE_BACK
 sleep 1
