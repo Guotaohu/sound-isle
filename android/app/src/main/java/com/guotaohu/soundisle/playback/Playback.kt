@@ -379,7 +379,7 @@ object Playback {
     private fun sing() {
         val words = lyrics?.takeIf { it.synced } ?: return
         val text = words.lines.getOrNull(activeLine())?.text?.substringBefore('\n') ?: ""
-        if (text.isNotEmpty() && text != line) {
+        if (text != line) {
             line = text
             updateWidget()
         }
@@ -405,6 +405,8 @@ object Playback {
             lyricsJob?.cancel()
             lyricOffset = 0.0
             lyrics = value
+            line = ""
+            updateWidget()
             lyricsStatus = LyricsStatus.Ready
         }
     }
@@ -414,9 +416,31 @@ object Playback {
         if (current?.id == track.id) loadLyrics()
     }
 
-    fun retryLyrics() {
-        current?.let { LyricsStore.forget(it.id) }
-        loadLyrics()
+    fun retryLyrics(manual: Boolean = true) {
+        val track = current ?: return
+        if (!manual) {
+            if (lyrics == null) loadLyrics()
+            return
+        }
+        if (!Prefs.autoLyrics.value) {
+            notice = "请先在设置中开启自动搜索歌词"
+            return
+        }
+        lyricsJob?.cancel()
+        lyricsJob = scope.launch {
+            lyricsStatus = LyricsStatus.Searching
+            val found = LyricsStore.online(track, retry = true)
+            if (!isActive || current?.id != track.id) return@launch
+            if (found != null) {
+                lyrics = found
+                line = ""
+                updateWidget()
+            } else {
+                notice = "未找到匹配的歌词"
+                if (lyrics == null) lyrics = LyricsStore.local(track)
+            }
+            lyricsStatus = if (lyrics == null) LyricsStatus.Missing else LyricsStatus.Ready
+        }
     }
 
     // MARK: Last session

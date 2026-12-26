@@ -250,7 +250,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func reindex() {
-        cancelFlowSpin()
+        let previous = albums
         let selected = flowAlbum?.id
         byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // Pinyin and simplified spellings are worked out once per song and reused until its names change.
@@ -268,6 +268,10 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             Artist(id: id, tracks: rows.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         albumIndex = Dictionary(albums.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // Background year lookups rebuild albums without changing their order.
+        if flowSpinning && !previous.elementsEqual(albums, by: { $0.id == $1.id }) {
+            cancelFlowSpin()
+        }
         let restored = PlaybackPlan.selection(previous: flowIndex, matching: selected.flatMap { albumIndex[$0] }, count: albums.count)
         if restored != flowIndex { flowIndex = restored }
         if selected != flowAlbum?.id { flowFlipped = false }
@@ -427,6 +431,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 guard let self, !Task.isCancelled, Preference.flag(Preference.albumYearsOnline) else { break }
                 do {
                     let year = try await MusicServices.shared.albumYear(album: album.name, artist: album.artist)
+                    guard !Task.isCancelled, Preference.flag(Preference.albumYearsOnline) else { break }
                     self.yearTried.insert(album.id)
                     UserDefaults.standard.set(Array(self.yearTried), forKey: "albumYearTried")
                     if let year { self.setYear(year, forAlbum: album.id) }
@@ -435,7 +440,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
                 try? await Task.sleep(nanoseconds: 7_000_000_000)   // iTunes allows about 20 searches a minute
             }
-            self?.yearWorker = nil
+            if !Task.isCancelled { self?.yearWorker = nil }
         }
     }
 
@@ -467,6 +472,7 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                                                                           album: song.album, duration: song.duration)
                     guard let self else { return }
                     self.lyricsLookups.remove(songID)
+                    guard Preference.flag(Preference.autoLyrics) else { return }
                     self.lyricsTried.insert(songID.uuidString)
                     UserDefaults.standard.set(Array(self.lyricsTried), forKey: "autoLyricsTried2")
                     // Only if nothing was attached by hand in the meantime.
@@ -833,6 +839,10 @@ final class PlayerStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func runPhotoQueue() async {
         while !photoQueue.isEmpty {
+            guard Preference.flag(Preference.artistPhotosOnline) else {
+                photoQueue.removeAll()
+                break
+            }
             let next = photoQueue.removeFirst()
             do {
                 if let data = try await MusicServices.shared.artistPhoto(next.name),

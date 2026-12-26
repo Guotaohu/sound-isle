@@ -1,5 +1,6 @@
 package com.guotaohu.soundisle.library
 
+import com.guotaohu.soundisle.core.readBounded
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
@@ -40,9 +41,9 @@ object LyricsStore {
         track.lrcUri?.let { lrc ->
             runCatching {
                 app.contentResolver.openInputStream(Uri.parse(lrc))?.use { stream ->
-                    val bytes = stream.readBytes()
-                    if (bytes.size <= 4 * 1024 * 1024) Lyrics.parse(CueSheet.decode(bytes), Uri.parse(lrc).lastPathSegment
-                        ?.substringAfterLast('/') ?: "LRC") else null
+                    val bytes = stream.readBounded(4 * 1024 * 1024) ?: return@use null
+                    Lyrics.parse(CueSheet.decode(bytes), Uri.parse(lrc).lastPathSegment
+                        ?.substringAfterLast('/') ?: "LRC")
                 }
             }.getOrNull()?.let { return@withContext it }
         }
@@ -57,19 +58,23 @@ object LyricsStore {
     }
 
     /** Online, for songs without lyrics; remembers misses for a week so it doesn't ask on every play. */
-    suspend fun online(track: Track): Lyrics? {
+    suspend fun online(track: Track, retry: Boolean = false): Lyrics? {
         if (!Prefs.autoLyrics.value) return null
         val miss = missFile(track.id)
-        if (miss.exists() && System.currentTimeMillis() - miss.lastModified() < TimeUnit.DAYS.toMillis(7)) return null
+        if (!retry && miss.exists() && System.currentTimeMillis() - miss.lastModified() < TimeUnit.DAYS.toMillis(7)) return null
         val found = try {
             MusicServices.autoLyrics(track.title, track.artist, track.album, track.durationMs / 1000.0)
         } catch (_: MusicServices.Unreachable) {
             return null
         }
-        withContext(Dispatchers.IO) {
-            if (found != null) keep(track.id, found) else runCatching { miss.writeText("") }
+        if (!Prefs.autoLyrics.value) return null
+        return withContext(Dispatchers.IO) {
+            synchronized(this@LyricsStore) {
+                if (!retry) saved(track.id)?.let { return@synchronized it }
+                if (found != null) keep(track.id, found) else runCatching { miss.writeText("") }
+                found
+            }
         }
-        return found
     }
 
     fun saved(id: String): Lyrics? = runCatching {
@@ -79,7 +84,7 @@ object LyricsStore {
         Lyrics.parse(o.getString("lrc"), o.optString("source", "LRC"))?.copy(source = o.optString("source", "LRC"))
     }.getOrNull()
 
-    fun keep(id: String, lyrics: Lyrics) {
+    @Synchronized fun keep(id: String, lyrics: Lyrics) {
         runCatching {
             file(id).writeText(JSONObject().put("source", lyrics.source).put("lrc", lyrics.toLrc()).toString())
             missFile(id).delete()
@@ -97,7 +102,7 @@ object LyricsStore {
     /** A lyrics file picked by hand. */
     fun read(uri: Uri): Lyrics? = runCatching {
         app.contentResolver.openInputStream(uri)?.use { stream ->
-            stream.readBytes().takeIf { it.size <= 4 * 1024 * 1024 }?.let { Lyrics.parse(CueSheet.decode(it), "导入的歌词") }
+            stream.readBounded(4 * 1024 * 1024)?.let { Lyrics.parse(CueSheet.decode(it), "导入的歌词") }
         }
     }.getOrNull()
 

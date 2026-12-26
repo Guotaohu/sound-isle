@@ -1,5 +1,6 @@
 package com.guotaohu.soundisle.library
 
+import com.guotaohu.soundisle.core.readBounded
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -128,7 +129,7 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
         // CUE sheets: one big file per album (or per disc).
         for (cueEntry in files.filter { it.ext == "cue" && it.size in 1..(512 * 1024) }) {
             val text = runCatching {
-                context.contentResolver.openInputStream(cueEntry.uri)?.use { CueSheet.decode(it.readBytes()) }
+                context.contentResolver.openInputStream(cueEntry.uri)?.use { it.readBounded(512 * 1024)?.let { bytes -> CueSheet.decode(bytes) } }
             }.getOrNull() ?: continue
             val sheet = CueSheet.parse(text) ?: continue
             sheet.files.forEachIndexed { index, file ->
@@ -279,7 +280,7 @@ class Scanner(private val context: Context, private val onProgress: (Int) -> Uni
         val file = File(artDir, "$key.jpg")
         if (file.exists()) return file.absolutePath
         val bytes = Codecs.cover(context, source.uri) ?: embeddedPicture(source.uri) ?: cover?.let {
-            runCatching { context.contentResolver.openInputStream(it.uri)?.use { s -> s.readBytes() } }.getOrNull()
+            runCatching { context.contentResolver.openInputStream(it.uri)?.use { s -> s.readBounded(15_000_000) } }.getOrNull()
         } ?: return null
         return if (save(bytes, file)) file.absolutePath else null
     }

@@ -1,5 +1,6 @@
 package com.guotaohu.soundisle
 
+import com.guotaohu.soundisle.core.readBounded
 import com.guotaohu.soundisle.net.MusicServices
 import com.guotaohu.soundisle.net.firstPicture
 import com.guotaohu.soundisle.playback.previousIndices
@@ -8,6 +9,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryTest {
+    @Test fun oversizedInputStopsAtFirstExcessByte() {
+        val data = ByteArray(50000)
+        val stream = data.inputStream()
+        assertNull(stream.readBounded(16384))
+        assertEquals(50000 - 16385, stream.available())
+        assertArrayEquals(data, data.inputStream().readBounded(data.size))
+    }
+
     @Test fun shuffledHistoryUsesPlayOrder() {
         assertEquals(listOf(4, 2), previousIndices(listOf(4, 2, 0, 3, 1), 0))
         assertTrue(previousIndices(listOf(4, 2, 0), 4).isEmpty())

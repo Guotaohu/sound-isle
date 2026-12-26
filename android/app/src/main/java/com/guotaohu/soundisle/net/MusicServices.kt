@@ -1,5 +1,6 @@
 package com.guotaohu.soundisle.net
 
+import com.guotaohu.soundisle.core.readBounded
 import com.guotaohu.soundisle.BuildConfig
 import com.guotaohu.soundisle.Prefs
 import com.guotaohu.soundisle.core.Lyrics
@@ -323,17 +324,7 @@ object MusicServices {
             connection.setRequestProperty("User-Agent", AGENT)
             if (connection.responseCode !in 200..299) return@withContext null
             if (connection.contentLengthLong > 15_000_000) return@withContext null
-            connection.inputStream.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(16384)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (out.size() + count > 15_000_000) return@withContext null
-                    out.write(buffer, 0, count)
-                }
-                if (out.size() == 0) null else out.toByteArray()
-            }
+            connection.inputStream.use { it.readBounded(15_000_000)?.takeIf { data -> data.isNotEmpty() } }
         } catch (e: IOException) {
             throw Unreachable(e.message ?: "network")
         } finally {

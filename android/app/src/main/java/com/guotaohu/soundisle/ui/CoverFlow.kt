@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -82,11 +83,23 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
     val view = LocalView.current
     var flipped by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val latestAlbums by rememberUpdatedState(albums)
+    var draw by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { tick(view) } }
-    LaunchedEffect(pager.currentPage) { if (albums.getOrNull(pager.currentPage)?.id != flipped) flipped = null }
+    LaunchedEffect(albums.getOrNull(pager.currentPage)?.id) { if (albums.getOrNull(pager.currentPage)?.id != flipped) flipped = null }
 
-    fun press(album: Album) = if (album.id == Playback.current?.albumId) Playback.toggle() else Playback.play(album.tracks)
+    fun stopDraw() {
+        val active = draw?.takeIf { it.isActive } ?: return
+        active.cancel()
+        val page = pager.currentPage
+        scope.launch { pager.animateScrollToPage(page) }
+    }
+
+    fun press(album: Album) {
+        stopDraw()
+        if (album.id == Playback.current?.albumId) Playback.toggle() else Playback.play(album.tracks)
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cover = min(min(maxWidth * 0.56f, maxHeight * 0.42f), 340.dp)
@@ -165,19 +178,24 @@ fun CoverFlowView(snapshot: LibrarySnapshot, nav: Nav) {
                 GlyphButton(Icons.Rounded.Casino, size = 22, tint = Palette.secondary, enabled = albums.size > 1, description = "抽一张唱片") {
                     var target = albums.indices.random()
                     while (target == pager.currentPage) target = albums.indices.random()
-                    scope.launch {
+                    val targetId = albums[target].id
+                    draw?.cancel()
+                    draw = scope.launch {
                         flipped = null
                         val far = abs(target - pager.currentPage)
                         // animateScrollToPage jumps close to distant targets before animating.
                         val distance = (target - pager.currentPage - pager.currentPageOffsetFraction) * pager.layoutInfo.pageSize
                         pager.animateScrollBy(distance, tween((1100 + far * 40).coerceAtMost(2600), easing = FastOutSlowInEasing))
                         if (pager.currentPage != target) return@launch
-                        if (albums[target].id != Playback.current?.albumId || !Playback.isPlaying) Playback.play(albums[target].tracks)
+                        val selected = latestAlbums.getOrNull(target) ?: return@launch
+                        if (selected.id != targetId) return@launch
+                        if (selected.id != Playback.current?.albumId || !Playback.isPlaying) Playback.play(selected.tracks)
                     }
                 }
                 Pill(if (playingHere) "暂停" else "播放", if (playingHere) Glyphs.Pause else Glyphs.Play, prominent = true) { album?.let { press(it) } }
                 Pill("查看专辑") { album?.let { nav.open(Screen.AlbumPage(it.id)) } }
                 GlyphButton(Icons.Rounded.Flip, size = 22, tint = Palette.secondary, description = if (flipped != null) "翻回正面" else "翻到背面") {
+                    stopDraw()
                     flipped = if (flipped != null) null else album?.id
                 }
             }
