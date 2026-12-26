@@ -7,8 +7,17 @@ import com.guotaohu.soundisle.playback.previousIndices
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
+import com.guotaohu.soundisle.ui.shouldCollapse
 
 class RecoveryTest {
+    @Test fun collapseRequiresDeliberateDownwardMotion() {
+        assertFalse(shouldCollapse(5f, 1600f))
+        assertFalse(shouldCollapse(60f, 100f))
+        assertTrue(shouldCollapse(60f, 1100f))
+        assertTrue(shouldCollapse(150f, 0f))
+        assertFalse(shouldCollapse(150f, -1000f))
+    }
+
     @Test fun oversizedInputStopsAtFirstExcessByte() {
         val data = ByteArray(50000)
         val stream = data.inputStream()

@@ -103,8 +103,22 @@ tap "^遇见\|"
 sleep 2
 tap "^\|迷你播放器$"
 shot 08-now-playing 3
+# A short pull springs back, a full pull closes the cover.
+adb shell input swipe 540 800 540 935 450
+sleep 1
+adb shell input swipe 540 800 540 1700 500
+sleep 1
+tap "^\|迷你播放器$" || failed=1
+sleep 1
 tap "^\|歌词$"
 shot 09-lyrics 5
+# The top handle remains draggable with lyrics open.
+adb shell input swipe 540 145 540 1350 500
+sleep 1
+tap "^\|迷你播放器$" || failed=1
+sleep 1
+tap "^\|歌词$"
+sleep 1
 tap "^\|歌词选项$"
 tap "调整歌词时间"
 sleep 1

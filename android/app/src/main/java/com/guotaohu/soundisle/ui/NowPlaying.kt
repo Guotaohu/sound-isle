@@ -2,7 +2,10 @@ package com.guotaohu.soundisle.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -28,7 +31,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -65,7 +67,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
@@ -84,7 +85,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -174,38 +174,48 @@ private enum class Pane { Cover, Lyrics, Queue }
 fun NowPlayingScreen(onClose: () -> Unit, onImmersive: () -> Unit, onAlbum: (String) -> Unit, onArtist: (String) -> Unit) {
     val track = Playback.current ?: return
     var pane by rememberSaveable { mutableStateOf(Pane.Cover) }
-    val drag = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
     val context = LocalContext.current
     val favorites by Library.favorites.collectAsState()
-    val currentPane by rememberUpdatedState(pane)
-
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    var rebound by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+    val dragState = rememberDraggableState { delta ->
+        offsetY = (offsetY + delta).coerceAtLeast(0f)
+    }
+    val pullDown = Modifier.draggable(
+        state = dragState,
+        orientation = Orientation.Vertical,
+        onDragStarted = { rebound?.cancel() },
+        onDragStopped = { velocity ->
+            if (shouldCollapse(offsetY / density, velocity / density)) {
+                // AppRoot slides the sheet out from its current position. Never spring back during exit.
+                onClose()
+            } else if (offsetY > 0f) {
+                rebound = scope.launch {
+                    animate(offsetY, 0f, initialVelocity = velocity.coerceAtMost(0f),
+                        animationSpec = spring(dampingRatio = 1f, stiffness = 420f)) { value, _ ->
+                        offsetY = value.coerceAtLeast(0f)
+                    }
+                }
+            }
+        },
+    )
+    // Keep list scrolling and queue reordering independent of the sheet drag.
+    val headerDrag = if (pane == Pane.Cover) Modifier else pullDown
+    val rounded = remember { RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) }
     Box(
-        Modifier
-            .fillMaxSize()
-            .offset { IntOffset(0, drag.value.roundToInt()) }
-            .clip(RoundedCornerShape(if (drag.value > 1f) 24.dp else 0.dp))
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragEnd = {
-                        scope.launch {
-                            if (drag.value > with(density) { 140.dp.toPx() }) onClose()
-                            drag.animateTo(0f, spring(dampingRatio = 0.8f))
-                        }
-                    },
-                    onVerticalDrag = { change, amount ->
-                        if (currentPane == Pane.Cover || drag.value > 0f) {
-                            change.consume()
-                            scope.launch { drag.snapTo((drag.value + amount).coerceAtLeast(0f)) }
-                        }
-                    },
-                )
+        Modifier.fillMaxSize()
+            .then(if (pane == Pane.Cover) pullDown else Modifier)
+            .graphicsLayer {
+                translationY = offsetY
+                shape = rounded
+                clip = offsetY > 0f
             },
     ) {
         CoverBackground(track.artwork, flowing = false)
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp)) {
-            Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().height(44.dp).then(headerDrag), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(width = 38.dp, height = 5.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.28f)))
                 GlyphButton(Icons.Rounded.KeyboardArrowDown, size = 28, tint = Palette.secondary, modifier = Modifier.align(Alignment.CenterStart),
                     description = "收起") { onClose() }
@@ -217,11 +227,11 @@ fun NowPlayingScreen(onClose: () -> Unit, onImmersive: () -> Unit, onAlbum: (Str
                     when (p) {
                         Pane.Cover -> BigCover(track.artwork)
                         Pane.Lyrics -> Column(Modifier.fillMaxSize()) {
-                            SmallHeader()
+                            SmallHeader(headerDrag)
                             LyricsPane(Modifier.weight(1f), Prefs.lyricSize.floatValue)
                         }
                         Pane.Queue -> Column(Modifier.fillMaxSize()) {
-                            SmallHeader()
+                            SmallHeader(headerDrag)
                             QueueList(Modifier.weight(1f))
                         }
                     }
@@ -290,9 +300,9 @@ private fun BigCover(artwork: String?) {
 }
 
 @Composable
-private fun SmallHeader() {
+private fun SmallHeader(modifier: Modifier) {
     val track = Playback.current ?: return
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Cover(track.artwork, Modifier.size(54.dp), radius = 8.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

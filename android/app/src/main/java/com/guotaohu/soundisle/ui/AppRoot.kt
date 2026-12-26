@@ -135,7 +135,7 @@ fun AppRoot() {
         AnimatedVisibility(
             visible = nowPlaying && current != null,
             enter = slideInVertically(tween(380)) { it } + fadeIn(tween(200)),
-            exit = slideOutVertically(tween(320)) { it } + fadeOut(tween(260)),
+            exit = slideOutVertically(tween(280, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) { it } + fadeOut(tween(240)),
         ) {
             NowPlayingScreen(
                 onClose = { nowPlaying = false },
